@@ -1,0 +1,29 @@
+# Entornos
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Configuración local con secretos
+.env
+
+# Datos y logs generados en runtime
+data/*.db
+logs/*.log
+
+# Obsidian (config local del editor, no la memoria en sí)
+JARVIS_VAULT/.obsidian/
+
+# Testing / cobertura
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editor
+.vscode/
+.idea/
+
+# Build
+*.egg-info/
+build/
+dist/
