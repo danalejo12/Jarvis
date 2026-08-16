@@ -6,15 +6,39 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    input: dict[str, Any]
+    # Bolsa de datos opacos específicos de un proveedor que deben viajar de
+    # vuelta sin cambios en la siguiente llamada (ej. el `thought_signature`
+    # de Gemini). Los proveedores que no lo necesitan la ignoran.
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    tool_call_id: str
+    content: str
+    is_error: bool = False
+    # Algunos proveedores (Gemini) necesitan el nombre de la tool además del
+    # id para poder emparejar la respuesta en su formato de wire.
+    name: str = ""
+
+
+@dataclass(frozen=True)
 class Message:
     role: str  # "user" | "assistant" | "system"
-    content: str
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_results: list[ToolResult] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class LLMResponse:
     content: str
-    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    stop_reason: str = "end_turn"
 
 
 class LLMProvider(ABC):

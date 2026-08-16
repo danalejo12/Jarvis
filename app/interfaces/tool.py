@@ -29,6 +29,7 @@ class Tool(ABC):
     name: str
     description: str
     risk_level: RiskLevel
+    input_schema: dict[str, Any]
 
     @abstractmethod
     async def execute(self, **kwargs: Any) -> ToolResult:

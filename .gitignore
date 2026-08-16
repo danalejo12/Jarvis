@@ -23,6 +23,9 @@ htmlcov/
 .vscode/
 .idea/
 
+# Accesos directos locales (rutas absolutas específicas de esta máquina)
+*.lnk
+
 # Build
 *.egg-info/
 build/

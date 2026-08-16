@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>J.A.R.V.I.S.</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body class="state-init">
+  <div class="grid-bg"></div>
+  <div class="vignette"></div>
+  <div class="scanlines"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">◈</span>
+      <span class="brand-text">J.A.R.V.I.S.</span>
+    </div>
+    <div class="status-chip" id="statusChip">
+      <span class="status-dot"></span>
+      <span id="statusText">INICIALIZANDO</span>
+    </div>
+    <button class="icon-btn" id="settingsBtn" title="Sistema">⚙</button>
+  </header>
+
+  <main class="stage">
+    <div class="core-wrap">
+      <canvas id="particles" class="particles"></canvas>
+
+      <div class="core" id="core">
+        <div class="ring ring-outer"></div>
+        <div class="ring ring-outer ring-outer-2"></div>
+        <div class="ring ring-mid"></div>
+        <div class="ring ring-inner"></div>
+        <div class="core-glow"></div>
+        <div class="core-center">
+          <div class="waveform" id="waveform">
+            <span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+        <svg class="ticks" viewBox="0 0 200 200">
+          <circle cx="100" cy="100" r="94" />
+        </svg>
+      </div>
+
+      <div class="state-label" id="stateLabel">INICIALIZANDO</div>
+      <div class="hint" id="hint">&nbsp;</div>
+    </div>
+
+    <section class="console">
+      <div class="console-header">
+        <span>REGISTRO DE ACTIVIDAD</span>
+        <span class="console-line"></span>
+      </div>
+      <div class="console-log" id="log"></div>
+    </section>
+  </main>
+
+  <footer class="composer">
+    <button id="micBtn" class="mic-btn" hidden title="Activar escucha por voz">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z" />
+        <path d="M19 11a7 7 0 0 1-14 0" />
+        <line x1="12" y1="18" x2="12" y2="22" />
+        <line x1="8" y1="22" x2="16" y2="22" />
+      </svg>
+    </button>
+    <span class="composer-caret">›</span>
+    <input id="textInput" type="text" placeholder="Escribe un mensaje para JARVIS..." autocomplete="off" />
+    <button id="sendBtn" class="send-btn">ENVIAR</button>
+  </footer>
+
+  <aside class="settings-panel" id="settingsPanel">
+    <div class="settings-header">
+      <span>ESTADO DEL SISTEMA</span>
+      <button class="icon-btn" id="closeSettingsBtn">✕</button>
+    </div>
+    <div class="settings-body" id="settingsBody"></div>
+  </aside>
+  <div class="settings-backdrop" id="settingsBackdrop"></div>
+
+  <div class="modal-backdrop" id="confirmBackdrop">
+    <div class="modal" id="confirmModal">
+      <div class="modal-title">⚠ CONFIRMACIÓN REQUERIDA</div>
+      <div class="modal-message" id="confirmMessage"></div>
+      <div class="modal-actions">
+        <button class="modal-btn deny" id="confirmDeny">NEGAR</button>
+        <button class="modal-btn allow" id="confirmAllow">AUTORIZAR</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
