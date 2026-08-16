@@ -4,18 +4,28 @@ Agente de IA personal para Windows: cerebro (LLM), memoria (Obsidian), voz
 (STT/TTS), interfaz y control del computador, orquestados como sistemas
 independientes conectados por interfaces bien definidas.
 
-Ver [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) para el diseño completo y
-[docs/ROADMAP.md](docs/ROADMAP.md) para el plan de fases.
+Ver [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) para el diseño completo,
+[docs/ROADMAP.md](docs/ROADMAP.md) para el plan de fases, y
+[docs/MULTI_MODEL_ARCHITECTURE.md](docs/MULTI_MODEL_ARCHITECTURE.md) para
+cómo JARVIS reparte cada turno entre varios proveedores de IA.
 
-## Estado actual: Fase 9 — Agentes especializados
+## Estado actual: Fase 12 Definitiva — Desktop App
 
 JARVIS piensa, escucha y habla, actúa sobre Windows con permiso y auditoría,
 recuerda de una sesión a otra, y tiene **una interfaz gráfica propia**: un
-HUD oscuro y animado (`python main.py --gui`), con un núcleo central que
-cambia de color y velocidad según lo que JARVIS está haciendo, consola de
-conversación, panel de configuración en vivo, y modal para las
-confirmaciones. La voz corre en paralelo al texto dentro de la misma
-ventana — no hace falta elegir un modo.
+HUD oscuro y animado (`python main.py --gui`) con sidebar de navegación
+(Chat, Visión, Memoria, Herramientas, Automatizaciones, Agentes, Estado,
+Configuración), un núcleo central que reacciona con estados reales
+(pensando, ejecutando una tool, analizando la pantalla, hablando) y con
+**audio real** — el nivel del micrófono mientras escuchás, y un pulso por
+cada palabra que JARVIS realmente dice (no una animación aleatoria).
+
+Corre desde la **bandeja del sistema** (minimiza en vez de cerrarse), se
+activa con un **hotkey global** (`Ctrl+Alt+J`, configurable) sin importar
+qué ventana tengas al frente, y puede **iniciarse solo con Windows**
+(activable desde el panel de Configuración, reversible en cualquier
+momento). Las confirmaciones de herramientas ahora muestran el nombre, el
+nivel de riesgo y los parámetros de forma estructurada, no solo un texto.
 
 Puede **actuar solo**: pídele que cree una automatización ("todos los días a
 las 8am dime el clima", "cada 30 minutos revisa si tengo notificaciones") y
@@ -23,25 +33,52 @@ JARVIS la ejecutará según su horario, sin que se la tengas que pedir cada
 vez — corre en paralelo al chat, con un `JarvisCore` propio y sin poder
 ejecutar acciones de riesgo medio/alto sin supervisión.
 
-Y ahora reparte tareas entre **agentes especializados**: si le pedís algo
-que encaja claramente en programación, investigación, gestión de archivos o
+Reparte tareas entre **agentes especializados**: si le pedís algo que
+encaja claramente en programación, investigación, gestión de archivos o
 control del sistema, JARVIS puede delegárselo a un sub-agente enfocado solo
 en esa tarea, en vez de resolverlo con herramientas genéricas.
 
-Soporta varios proveedores de LLM intercambiables por configuración, sin
-tocar código: **Google Gemini**, **Groq**, **OpenRouter** y **Anthropic**.
+**No depende de un solo proveedor de IA**: soporta **Google Gemini**,
+**Groq**, **OpenRouter**, **Anthropic** y **NVIDIA NIM** simultáneamente.
+Si el proveedor principal se queda sin cupo, se cae, o tarda demasiado,
+JARVIS reintenta automáticamente con otro configurado — sin que lo notes —
+eligiendo según el tipo de tarea (código, razonamiento, uso de
+herramientas, etc.).
+
+Y **puede ver tu pantalla**: preguntale qué tenés abierto, pedile que lea
+texto de una ventana, o que identifique algo visual — captura la pantalla
+y la analiza con un modelo de IA con visión, sin que tengas que adjuntar
+nada vos.
+
+Y ahora **sigue funcionando sin internet**: si activás Ollama
+(configurable, opcional), JARVIS lo agrega como modelo local de respaldo —
+si todos los proveedores en la nube fallan (sin conexión, rate limit,
+caídos), sigue respondiendo con el modelo local en vez de simplemente
+mostrar un error. Y si absolutamente ningún proveedor está disponible ni
+siquiera el local, JARVIS te lo dice con un mensaje claro en vez de
+romperse.
 
 ## Requisitos
 
 - Python 3.11+ (probado con 3.14)
 - Windows 10/11 (la voz usa SAPI5, específico de Windows)
 - Micrófono y bocinas si vas a usar el modo voz
-- Una API key de alguno de los proveedores soportados (opcional: sin ella,
-  JARVIS arranca igual pero sin chat):
+- Al menos una API key de los proveedores soportados (opcional: sin
+  ninguna, JARVIS arranca igual pero sin chat). Podés configurar más de
+  una — JARVIS las usa todas, con fallback automático entre ellas:
   - Google Gemini: [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
   - Groq: [console.groq.com/keys](https://console.groq.com/keys)
   - OpenRouter: [openrouter.ai/keys](https://openrouter.ai/keys)
-  - Anthropic: [console.anthropic.com](https://console.anthropic.com)
+  - Anthropic: [console.anthropic.com](https://console.anthropic.com) (de pago)
+  - NVIDIA NIM (opcional): [build.nvidia.com/settings/api-keys](https://build.nvidia.com/settings/api-keys)
+    — catálogo gratis sin tarjeta según fuentes públicas, límites exactos no
+    publicados oficialmente (ver
+    [docs/NVIDIA_EVALUATION.md](docs/NVIDIA_EVALUATION.md))
+- Ollama (opcional, sin API key — 100% local): instalá
+  [ollama.com](https://ollama.com), descargá un modelo (`ollama pull
+  mistral`, por ejemplo) y poné `OLLAMA_ENABLED=true` en `.env`. Sirve como
+  respaldo local si todos los proveedores en la nube fallan, o directamente
+  como primario si no querés depender de internet ni de ninguna key.
 
 ## Instalación
 
@@ -52,10 +89,28 @@ copy .env.example .env
 ```
 
 Edita `.env`: define `LLM_PROVIDER` (`google` | `groq` | `openrouter` |
-`anthropic`), `MODEL` con el modelo de ese proveedor, y la API key
-correspondiente (`GOOGLE_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` o
-`ANTHROPIC_API_KEY`). Solo hace falta rellenar la key del proveedor activo.
-Por defecto usa Google Gemini (`gemini-flash-lite-latest`).
+`anthropic` | `nvidia` | `ollama`, el proveedor **primario**), `MODEL` con
+el modelo de ese proveedor, y la API key correspondiente. Solo hace falta
+rellenar la key del primario para arrancar — pero si rellenás más de una
+(`GOOGLE_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`,
+`NVIDIA_API_KEY`), JARVIS arma un `ModelRouter` con todas y hace fallback
+automático si la primaria falla. Por defecto usa Google Gemini
+(`gemini-flash-lite-latest`).
+
+`AI_COST_MODE` (`free_only` por defecto) controla qué proveedores puede
+elegir el router automáticamente: en `free_only`, nunca usa uno de costo
+pago o no confirmado (Anthropic, NVIDIA) salvo que lo pongas como
+`LLM_PROVIDER` explícitamente. Con `python main.py --providers` ves qué
+proveedores están configurados, sin hacer ninguna llamada de red.
+
+`OLLAMA_ENABLED=true` agrega Ollama (local, sin API key) al `ModelRouter`
+como respaldo — útil si querés que JARVIS siga funcionando sin internet o
+cuando los proveedores en la nube fallan ("modo degradado"). El router no
+le manda herramientas (`tools`) a Ollama: una prueba real mostró que
+alucina llamadas a función en vez de usar el mecanismo real (ver
+[docs/MULTI_MODEL_ARCHITECTURE.md](docs/MULTI_MODEL_ARCHITECTURE.md)), así
+que con Ollama JARVIS puede charlar pero no ejecutar acciones — para eso
+hace falta un proveedor en la nube.
 
 Para voz no hace falta configurar nada más — `STT_PROVIDER` ya viene en
 `local` (Whisper) y `TTS_PROVIDER` en `edge` (voces neuronales de Microsoft
@@ -106,24 +161,43 @@ tengas que invocarlas explícitamente — el LLM decide cuándo usarlas:
 - Guardar, leer, listar y buscar notas en tu memoria (vault de Obsidian).
 - Crear, listar y activar/desactivar automatizaciones.
 - Delegar una tarea a un agente especializado (`delegar_tarea`).
+- Capturar y analizar la pantalla actual (`analizar_pantalla`).
 
 **No incluido todavía:** `DeleteFileTool` (borrar archivos), búsqueda
 semántica en la memoria (la búsqueda actual es por palabra clave), editar
 automatizaciones existentes desde la GUI, agentes que se registren en
-tiempo de ejecución (los cuatro disponibles son fijos).
+tiempo de ejecución (los cuatro disponibles son fijos), que el usuario
+adjunte sus propias imágenes desde la GUI (por ahora JARVIS solo mira tu
+pantalla, no recibe archivos).
 
 ## Seguridad y confirmaciones
 
-Antes de ejecutar una acción, JARVIS evalúa su nivel de riesgo:
+Antes de ejecutar una acción, JARVIS evalúa su nivel de riesgo — algunas
+tools lo ajustan según los parámetros exactos de la operación, no solo
+según qué tool es (ej. escribir un archivo nuevo es riesgo medio, pero
+sobrescribir uno existente ya es alto; cerrar una ventana es alto, pero
+minimizarla o enfocarla es bajo):
 
 - **Bajo** (abrir una app, listar algo): se ejecuta directo.
-- **Medio** (escribir un archivo, cerrar una app): te pide confirmación por
-  consola (`s`/`n`) — configurable con `CONFIRM_MEDIUM_RISK` en `.env`.
-- **Alto**: siempre pide confirmación, sin excepción.
+- **Medio** (escribir un archivo nuevo, cerrar una app): te pide
+  confirmación por consola (`s`/`n`) o por modal en la GUI — configurable
+  con `CONFIRM_MEDIUM_RISK` en `.env`. La confirmación muestra el detalle
+  exacto de la operación (ruta, si es crear o sobrescribir, comando, etc.).
+- **Alto** (sobrescribir un archivo existente, cerrar una ventana): siempre
+  pide confirmación, sin excepción.
 - **Bloqueado** (ejecutar comandos de PowerShell arbitrarios): desactivado
   por defecto. Si necesitas habilitarlo, pon `ENABLE_BLOCKED_TOOLS=true` en
   `.env` — seguirá pidiendo confirmación en cada uso, con una advertencia más
   fuerte.
+
+Las tools de archivos (`leer_archivo`, `escribir_archivo`,
+`listar_carpeta`) están limitadas a una allow-list de carpetas (el
+workspace del proyecto, el vault, y lo que agregues en `DOCUMENTS_ALLOWED`
+en `.env`) y bloquean rutas sensibles aunque estén dentro de una carpeta
+permitida (`.ssh`, `System32`, `.env`, credenciales). `leer_archivo` además
+escanea el contenido antes de devolvérselo al LLM y lo bloquea si detecta
+algo que parezca una clave privada, API key o token — para no filtrar un
+secreto a un proveedor de IA remoto.
 
 Cada intento de ejecución (autorizado o no) queda registrado en
 `data/jarvis.db`, tabla `audit_log` — timestamp, tool, riesgo, si se
@@ -133,20 +207,21 @@ autorizó, y el resultado.
 
 `python main.py --gui` abre un HUD oscuro estilo sci-fi (WebView2, incluido
 en Windows — no instala nada aparte): un núcleo circular animado en el
-centro cambia de color y velocidad según el estado de JARVIS —
-inicializando, en espera, listo para escuchar, escuchando, pensando,
-respondiendo, o error — con partículas y anillos que reaccionan en tiempo
-real. A la derecha, la consola de la conversación; abajo, el campo de texto;
-el ícono ⚙ arriba a la derecha abre un panel con la configuración activa
-(proveedor, modelo, tools activas, vault). Las confirmaciones de riesgo
-medio/alto aparecen como un modal en vez de bloquear una consola que no
-estás mirando.
+centro reacciona a estados reales de JARVIS — inicializando, en espera,
+escuchando (con el nivel real de tu voz), pensando, ejecutando una
+herramienta (con su nombre), analizando la pantalla, hablando (con un pulso
+por cada palabra realmente dicha), o error. Un sidebar a la izquierda
+navega entre Chat, Visión, Memoria, Herramientas, Automatizaciones,
+Agentes, Estado del sistema y Configuración; a la derecha del chat, paneles
+en vivo de proveedores LLM y estado del sistema. Las confirmaciones de
+riesgo medio/alto muestran el nombre de la tool, una insignia de riesgo con
+color, y los parámetros — no solo un texto plano.
 
 Es la misma ventana para texto y voz — no es necesario elegir un modo:
 escribe o mantén presionada la tecla configurada, lo que prefieras en cada
 momento.
 
-**Activación por voz sin tecla**: junto al campo de texto hay un botón de
+**Activación por voz sin tecla**: junto al panel de voz hay un botón de
 micrófono (🎙). Al activarlo, JARVIS escucha en segundo plano sin que
 tengas que mantener ninguna tecla presionada — decí *"jarvis"* (o *"jarvis"*
 seguido de tu pedido, ej. *"jarvis, dime la hora"*) y responde. Si solo
@@ -154,6 +229,26 @@ decís la wake word, JARVIS saluda por voz y espera tu pedido a
 continuación. Es la alternativa recomendada si el push-to-talk (`F9`) no
 responde en tu equipo (puede pasar si otra app está usando ese atajo de
 teclado, o si el hook de teclado global de Windows queda bloqueado).
+
+## Escritorio
+
+JARVIS corre desde la **bandeja del sistema**: cerrar la ventana la
+minimiza en vez de terminar el proceso — sigue escuchando/automatizando en
+segundo plano. El ícono de bandeja tiene un menú rápido (Abrir, Escuchar/
+Pausar escucha, Estado, Configuración, Salir).
+
+El **hotkey global** `Ctrl+Alt+J` (configurable con `GLOBAL_HOTKEY` en
+`.env`) activa la escucha continua sin importar qué aplicación tengas al
+frente.
+
+Desde el panel de **Configuración** podés activar que JARVIS **inicie
+automáticamente con Windows** — por-usuario, reversible en cualquier
+momento, sin necesitar permisos de administrador
+(`HKCU\...\CurrentVersion\Run`, nunca `HKLM`). La primera vez que abrís la
+GUI, JARVIS te pregunta si querés activarlo.
+
+`MINIMIZE_TO_TRAY=false` en `.env` desactiva la minimización a bandeja (la
+ventana se cierra normalmente al hacer clic en la X).
 
 ## Automatización
 
@@ -190,6 +285,68 @@ FileAgent, por ejemplo, no puede consultar el estado del sistema aunque se
 lo pidas, porque directamente no tiene esa herramienta disponible. Las
 acciones que pedirían confirmación (riesgo medio o alto) la siguen pidiendo
 igual dentro de un agente delegado: delegar no es un atajo de permisos.
+
+## Multi-Model Intelligence
+
+JARVIS no depende de un único proveedor de IA. Configurá tantas API keys
+como quieras en `.env` (Google, Groq, OpenRouter, Anthropic, NVIDIA) —o
+activá Ollama local sin ninguna key— y JARVIS arma un `ModelRouter` con
+todas: elige la más adecuada según el tipo
+de pedido (código, razonamiento, uso de herramientas, etc.), y si la
+elegida falla — se queda sin cupo gratis, se cae, tarda demasiado — pasa
+automáticamente a la siguiente configurada, sin que tengas que hacer nada.
+Es lo mismo que resolvió un problema real de esta sesión: el nivel gratis
+de Gemini tiene un límite bajo de mensajes por minuto, y antes JARVIS se
+quedaba sin responder cuando lo alcanzaba; ahora sigue funcionando con otro
+proveedor.
+
+`AI_COST_MODE=free_only` (default) evita que el router use automáticamente
+un proveedor de pago o de costo no confirmado — ver
+[docs/MULTI_MODEL_ARCHITECTURE.md](docs/MULTI_MODEL_ARCHITECTURE.md) para
+el detalle completo (capacidades por modelo, fallback, salud de
+proveedores) y [docs/NVIDIA_EVALUATION.md](docs/NVIDIA_EVALUATION.md) para
+la evaluación de NVIDIA NIM como proveedor.
+
+```powershell
+.venv\Scripts\python main.py --providers   # qué proveedores están configurados y su estado
+```
+
+## Visión
+
+Preguntale a JARVIS algo sobre lo que tenés en pantalla — "¿qué tengo
+abierto?", "leeme el texto de esta ventana", "¿qué error muestra esto?" —
+y captura la pantalla actual para analizarla, sin que tengas que sacar una
+captura vos ni adjuntar nada. No usa OCR tradicional: le manda la imagen a
+un modelo de IA con visión (por ahora, Google Gemini — el único de los
+proveedores configurados con esa capacidad confirmada), que entiende
+contexto y elementos visuales, no solo texto.
+
+Como cualquier tool de riesgo medio, te pide confirmación antes de
+capturar y enviar la pantalla — se está mandando una imagen completa de tu
+escritorio a un proveedor de IA externo. Si el análisis detecta algo que
+parece un secreto (una clave, un token), no se te muestra, igual que
+`leer_archivo`.
+
+## Offline
+
+Con `OLLAMA_ENABLED=true` (y [Ollama](https://ollama.com) instalado y
+corriendo con un modelo descargado), JARVIS agrega un modelo local al
+`ModelRouter`: si todos los proveedores en la nube fallan — sin internet,
+rate limit, caídos — sigue respondiendo con el modelo local en vez de
+mostrar un error crudo.
+
+El router no le manda el schema de herramientas (`tools`) a Ollama: una
+prueba real mostró que el modelo instalado (`mistral:latest`) alucina una
+llamada a función con forma de tool call en vez de usar el mecanismo real,
+pese a que su propio catálogo dice que soporta `tools`. Así que con Ollama
+JARVIS puede seguir charlando en texto, pero no ejecutar acciones reales
+(abrir apps, leer archivos, etc.) — para eso hace falta un proveedor en la
+nube con tool calling confirmado.
+
+Si absolutamente ningún proveedor responde (ni siquiera Ollama, si está
+habilitado), JARVIS no se rompe: responde con un mensaje claro avisando que
+no tiene acceso a ningún modelo por el momento, y sigue esperando el
+próximo mensaje.
 
 ## Tests
 

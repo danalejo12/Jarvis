@@ -13,11 +13,12 @@ actual no pasa sus pruebas.
 | 5 | Seguridad | `PermissionManager`, niveles de riesgo 0-4, confirmaciones, auditoría | ✅ Completada |
 | 6 | Memoria (Obsidian) | Lectura/escritura de notas, búsqueda, memoria inteligente | ✅ Completada |
 | 7 | Interfaz | Dashboard, estados (IDLE/LISTENING/...), configuración visual | ✅ Completada |
-| 8 | Automatización | `AutomationEngine` (trigger → condition → action) | ✅ Completada (esta entrega) |
-| 9 | Agentes especializados | CodingAgent, ResearchAgent, FileAgent, SystemAgent, ... | ✅ Completada (esta entrega) |
-| 10 | Visión | Screenshots, OCR, análisis de pantalla | ⏳ Pendiente |
-| 11 | Offline | Modelos locales, modo degradado | ⏳ Pendiente |
-| 12 | Integración móvil | Cliente remoto sobre la API del orquestador | ⏳ Pendiente |
+| 8 | Automatización | `AutomationEngine` (trigger → condition → action) | ✅ Completada |
+| 9 | Agentes especializados | CodingAgent, ResearchAgent, FileAgent, SystemAgent, ... | ✅ Completada |
+| 10 | Multi-Model Intelligence | `ModelRouter`, capacidades por modelo, fallback, NVIDIA NIM (evaluado) | ✅ Completada |
+| 11 | Visión | Screenshots, análisis de pantalla con modelos multimodales | ✅ Completada |
+| 12 | Offline | Modelos locales (Ollama), modo degradado | ✅ Completada (esta entrega) |
+| 13 | Integración móvil | Cliente remoto sobre la API del orquestador | ⏳ Pendiente |
 
 ## Fase 1 — Foundation (alcance de esta entrega)
 
@@ -577,5 +578,375 @@ qué agente usar sin pasar por el LLM principal.
 
 Solo cuando estos criterios estén verificados se debe empezar la Fase 10.
 
-Fase 9 es la última completada hasta ahora — quedan pendientes la Fase 10
-(Visión), 11 (Offline) y 12 (Integración móvil).
+## Fase 10 — Multi-Model Intelligence (alcance de esta entrega)
+
+**Objetivo**: pasar de "un proveedor LLM a la vez" a un sistema que reparte
+cada turno entre varios proveedores configurados según el tipo de tarea, la
+capacidad confirmada de cada modelo, y su salud reciente — con fallback
+automático cuando uno falla (rate limit, caída, timeout), sin que
+`JarvisCore` tenga que saber que existe más de un proveedor.
+
+Incluye:
+- **`docs/NVIDIA_EVALUATION.md`**: auditoría real (WebSearch/WebFetch contra
+  documentación oficial de NVIDIA cuando cargó, fuentes de terceros
+  marcadas como tales cuando no) de NVIDIA NIM como proveedor candidato —
+  autenticación, endpoint, modelos, tool calling, límites, costo. Ningún
+  precio ni límite se inventó: donde no se pudo confirmar, quedó marcado
+  `UNKNOWN` explícitamente. Decisión: **integrar, como opcional**, con el
+  modelo fijado a uno con tool calling confirmado
+  (`meta/llama-3.3-70b-instruct`), nunca "el catálogo completo" a ciegas.
+- **`NVIDIAProvider`**: no es una clase nueva — es `OpenAICompatibleProvider`
+  (la misma que ya usan Groq/OpenRouter) apuntando a
+  `https://integrate.api.nvidia.com/v1`, porque la API de NVIDIA NIM es
+  OpenAI-compatible (confirmado en documentación oficial). Agregar un
+  proveedor nuevo así de barato es exactamente la ventaja de no haber
+  creado antes una clase por proveedor cuando comparten el mismo formato de
+  wire.
+- **`app/ai/routing/`** (paquete nuevo):
+  - `task_types.py`: `TaskType` (GENERAL, CODING, REASONING, VISION,
+    TOOL_USE, AGENTIC, FAST_RESPONSE, LONG_CONTEXT, SUMMARIZATION) +
+    `classify_task()`, un clasificador heurístico por palabras clave — no
+    le pregunta a un LLM qué tipo de tarea es (eso costaría una llamada
+    extra a un proveedor por cada turno).
+  - `capabilities.py`: `CAPABILITY_REGISTRY`, solo con capacidades
+    confirmadas (empíricamente en este proyecto, o en documentación oficial
+    del proveedor) — cada entrada documenta en `notes` de dónde sale cada
+    `True`. `context_window` queda en `None` en vez de inventar un número
+    cuando no se confirmó.
+  - `errors.py`: `ProviderError`/`ProviderTimeoutError`/
+    `ProviderRateLimitError`/`ProviderUnavailableError` + 
+    `normalize_provider_error()` — traduce excepciones crudas de
+    cualquier SDK (google-genai, openai, anthropic) a estas categorías por
+    mensaje/tipo, para que el router no tenga que conocer la jerarquía de
+    excepciones de cada proveedor.
+  - `health.py`: `ProviderHealthTracker` — registra salud a partir de
+    resultados reales de llamadas (nunca hace requests solo para "chequear
+    salud"). Un proveedor rate-limited/caído queda en cooldown (60s/30s)
+    antes de volver a intentarlo como primera opción.
+  - `router.py`: **`ModelRouter`**, que implementa `LLMProvider` — para
+    `JarvisCore` es un proveedor más (Dependency Inversion). Clasifica la
+    tarea, rankea los proveedores configurados por capacidad/salud/costo, y
+    hace fallback al siguiente si el elegido falla, hasta
+    `MAX_PROVIDER_ATTEMPTS=4` proveedores distintos (`MAX_RETRIES_PER_PROVIDER=1`
+    reintento por proveedor antes de pasar al siguiente — nunca reintento
+    infinito). El proveedor primario siempre queda como último recurso,
+    incluso si el modo de costo o su salud lo sacaron del ranking normal.
+- **`AI_COST_MODE`** (`free_only` por defecto | `any`): en `free_only`, el
+  router nunca elige automáticamente un proveedor de costo `paid` o
+  `unknown` (NVIDIA queda en `unknown` por límites no publicados,
+  Anthropic en `paid`) — el usuario los puede seguir usando manualmente
+  (`LLM_PROVIDER=nvidia`), pero el router no los elige solo.
+- **`main.py`**: `_build_jarvis_core()` arma un `ModelRouter` con
+  `build_all_configured_providers()` (un `LLMProvider` por cada key
+  presente en `.env`) en vez de un único proveedor — sin cambiar una sola
+  línea de `JarvisCore`. `python main.py --providers`: diagnóstico que
+  muestra qué proveedores están configurados y su estado, sin hacer ninguna
+  llamada de red (no es un health check en vivo).
+- **Observabilidad**: cada llamada del router deja un log
+  `[AI] task=... provider=... status=... latency=...Xs attempt=N` — nunca
+  el contenido del prompt ni la API key (solo se loguea el *tipo* de
+  excepción, nunca su mensaje crudo, que podría traer texto sensible de
+  algún SDK).
+- **Seguridad**: `FileAccessPolicy`, `SecretScanner`, `PermissionManager` y
+  el fix de historial de la Fase 9.5 no se tocaron — el router solo
+  reemplaza qué objeto implementa `LLMProvider`, todo lo que pasa *antes*
+  (tools, permisos, memoria) sigue exactamente igual.
+- Tests: 54 nuevos (clasificador de tareas, registro de capacidades,
+  normalización de errores, tracker de salud, y el router en sí — routing,
+  fallback, límite de intentos, modo `free_only`, y que nunca logea
+  secretos ni contenido de prompts).
+- Verificado con proveedores reales (Google/Groq/OpenRouter, los
+  configurados en este entorno): conversación normal, pregunta de coding,
+  pregunta de razonamiento, uso de herramienta, conversación larga, voz
+  (con TTS real), fallback real (forzando una key inválida en el primario y
+  confirmando que el router recuperó una respuesta real de otro
+  proveedor), y el caso de "todos los proveedores fallan" lanzando
+  `ProviderUnavailableError` en vez de colgarse. NVIDIA no se probó en vivo
+  (sin `NVIDIA_API_KEY` disponible en este entorno) — cubierto solo por
+  tests unitarios con mocks hasta que el usuario configure una key real.
+
+**No incluido en Fase 10**: visión real (task type `VISION` existe y el
+ranking prefiere proveedores con `vision=True`, pero JARVIS todavía no
+recibe imágenes — eso es la Fase 11); un clasificador de tareas basado en
+LLM (el heurístico por palabras clave es deliberadamente simple); modelos
+locales/offline (Fase 12); `NVIDIA_MODEL`/`base_url` configurables por
+tarea (un solo modelo NVIDIA fijo, el que tiene tool calling confirmado).
+
+## Criterios de salida de Fase 10
+
+- [ ] `pytest` pasa sin errores (0 regresiones sobre el baseline de 246).
+- [ ] JARVIS sigue funcionando exactamente igual con un solo proveedor
+      configurado (comportamiento histórico preservado).
+- [ ] Con más de un proveedor configurado, si el primario falla, el router
+      recupera una respuesta real de otro proveedor sin que el usuario lo
+      note (mismo turno, misma respuesta esperada).
+- [ ] `AI_COST_MODE=free_only` nunca elige automáticamente un proveedor de
+      costo `paid` o `unknown`.
+- [ ] `python main.py --providers` muestra el estado sin hacer ninguna
+      llamada de red y sin mostrar ninguna API key.
+- [ ] `docs/NVIDIA_EVALUATION.md` no contiene ningún precio o límite
+      inventado — todo lo no confirmado está marcado `UNKNOWN`.
+
+Solo cuando estos criterios estén verificados se debe empezar la Fase 11.
+
+## Fase 11 — Visión (alcance de esta entrega)
+
+**Objetivo**: darle a JARVIS la capacidad de "ver" la pantalla del usuario
+cuando se lo piden — no OCR tradicional (un binario externo como Tesseract
+que solo lee caracteres), sino análisis real con un modelo multimodal, que
+entiende contexto, elementos de UI y contenido visual además de texto.
+
+Incluye:
+- **`Message.images: list[bytes]`** (`app/interfaces/llm_provider.py`):
+  campo nuevo, opcional, sobre la misma interfaz de la Fase 2 — no una
+  estructura de datos paralela. Cada proveedor traduce las imágenes a su
+  propio formato de wire (verificado contra los SDKs instalados, no
+  adivinado): `types.Part.from_bytes(...)` para Gemini, un bloque
+  `{"type": "image", "source": {...}}` en base64 para Anthropic, y
+  `{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}`
+  para el formato OpenAI-compatible (Groq/OpenRouter/NVIDIA).
+- **`app/vision/capture.py`**: `ScreenCapture` implementa la interfaz
+  `VisionProvider` (`app/interfaces/vision_provider.py`, definida desde la
+  Fase 1 y sin implementación hasta ahora) — `capture_screen()` captura la
+  pantalla 100% local vía Pillow (`ImageGrab.grab()`), sin ningún binario
+  externo ni dependencia de red.
+- **`app/tools/vision.py`**: `ScreenAnalysisTool` (tool `analizar_pantalla`,
+  riesgo `MEDIUM` — captura y envía la pantalla completa a un proveedor de
+  IA, más invasivo que listar títulos de ventana). Captura la pantalla,
+  arma un `Message` con la imagen, y llama directo al mismo `LLMProvider`
+  (en la práctica, el `ModelRouter` de la Fase 10) que ya tiene el
+  `JarvisCore` que la construye — no un cliente de API aparte, mismo patrón
+  que `DelegateToAgentTool` (Fase 9). El resultado pasa por `SecretScanner`
+  (Fase 9.5) antes de devolverse, igual que `ReadFileTool`.
+- **`ModelRouter` detecta VISION por la imagen, no por palabras clave**:
+  `classify_task_from_messages()` ahora mira primero si el último mensaje
+  trae `images` — si las trae, la tarea es `TaskType.VISION` sin importar
+  el texto (una señal mucho más confiable que adivinar por palabras). El
+  ranking ya penalizaba fuertemente a los proveedores sin `vision=True`
+  desde la Fase 10; con esto, un pedido de análisis de pantalla llega
+  siempre al proveedor correcto (Google, con `vision=True` registrado) en
+  vez del proveedor primario si este no tiene visión.
+- **`conversation_validator.py`**: el chequeo de "mensaje completamente
+  vacío" ahora también considera `images` — un mensaje de solo-imagen
+  (sin texto) ya no se marcaba incorrectamente como inválido.
+- Tests: 16 nuevos (formato de imagen en los tres proveedores, captura de
+  pantalla, la tool completa —incluido el bloqueo por `SecretScanner`—,
+  detección de VISION por imagen en el clasificador y en el router
+  end-to-end, y el validador con mensajes de solo-imagen).
+- Verificado con una captura real de la pantalla de esta máquina, enviada a
+  Gemini de verdad: identificó correctamente qué aplicación estaba en
+  pantalla. Verificado también con el `JarvisCore` completo — sin nombrarle
+  la tool explícitamente, JARVIS decidió solo usar `analizar_pantalla` al
+  preguntarle en lenguaje natural qué había en pantalla, y respondió
+  correctamente. Confirmado que `analizar_pantalla` (riesgo `MEDIUM`) pide
+  confirmación como cualquier otra tool de su nivel.
+
+**No incluido en Fase 11**: OCR tradicional (deliberado — un modelo
+multimodal ya cubre esa necesidad y más); que el usuario adjunte imágenes
+propias desde la GUI (no hay UI de carga de archivos; el flujo es
+"JARVIS mira la pantalla", no "el usuario sube una foto"); grabación de
+video o análisis de pantalla continuo (una captura puntual por pedido, no
+un stream).
+
+## Criterios de salida de Fase 11
+
+- [ ] `pytest` pasa sin errores (0 regresiones sobre el baseline de 300).
+- [ ] `analizar_pantalla` captura la pantalla real y devuelve un análisis
+      correcto de un proveedor de IA real.
+- [ ] JARVIS decide usar `analizar_pantalla` por su cuenta ante un pedido en
+      lenguaje natural sobre la pantalla, sin que se la nombren
+      explícitamente.
+- [ ] El `ModelRouter` enruta un mensaje con imagen a un proveedor con
+      `vision=True`, no al primario si este no tiene visión.
+- [ ] `analizar_pantalla` pide confirmación (riesgo `MEDIUM`) como
+      cualquier otra tool de su nivel — nunca se salta `PermissionManager`.
+- [ ] Un resultado de análisis que contenga algo que parezca un secreto
+      queda bloqueado por `SecretScanner`, igual que `leer_archivo`.
+
+Solo cuando estos criterios estén verificados se debe empezar la Fase 12.
+
+## Fase 12 — Offline (alcance de esta entrega)
+
+**Objetivo**: que JARVIS siga respondiendo aunque no haya internet, o
+aunque todos los proveedores en la nube fallen (rate limit, caída,
+timeout) — un modelo local como último recurso en vez de un error crudo, y
+un mensaje claro en el caso extremo de que ni siquiera eso esté disponible
+("modo degradado").
+
+Backend local elegido: **Ollama** (decisión del usuario entre Ollama,
+`llama-cpp-python` embebido, o solo modo degradado sin modelo local — ver
+`docs/MULTI_MODEL_ARCHITECTURE.md` para el detalle). Ollama expone un
+endpoint OpenAI-compatible en `localhost:11434`, así que se integra
+reutilizando `OpenAICompatibleProvider` — sin escribir un cliente nuevo.
+
+Incluye:
+- **`OLLAMA_ENABLED` / `OLLAMA_MODEL` / `OLLAMA_BASE_URL`**
+  (`app/core/config.py`): Ollama se gatilla por un booleano, no por la
+  presencia de una API key — no la necesita, corre 100% local. Sin
+  `OLLAMA_ENABLED=true`, JARVIS funciona exactamente igual que antes de esta
+  fase.
+- **`app/ai/providers/factory.py`**: nueva rama `"ollama"` en
+  `_build_provider()` (mismo `OpenAICompatibleProvider` que Groq/OpenRouter/
+  NVIDIA, solo cambia `base_url`), con un placeholder de API key no secreto
+  (el SDK de OpenAI exige un string no vacío, pero nunca sale de
+  `localhost`). `build_all_configured_providers()` lo agrega al
+  `ModelRouter` solo si `OLLAMA_ENABLED=true`.
+- **Hallazgo real sobre tool calling**: el catálogo de Ollama
+  (`GET /api/tags`) reporta `"capabilities": ["completion", "tools"]` para
+  el modelo instalado, pero una llamada real a
+  `POST /v1/chat/completions` con un array `tools` NO produjo un
+  `tool_calls` estructurado — el modelo alucinó un bloque de texto con
+  forma de llamada a función, con `finish_reason="stop"`. Por eso
+  `capabilities.py` registra `tool_calling=False` para Ollama pese a lo que
+  dice su propio catálogo — no se puede confiar en esa etiqueta sin
+  verificarla.
+- **`ModelRouter` no le manda `tools` a un proveedor sin `tool_calling`
+  confirmado** (`app/ai/routing/router.py`, `_try_provider()`): antes de
+  llamar a `provider.generate()`, si `get_capability(provider_id)` dice
+  `tool_calling=False`, el schema de `tools` se retira (se pasa `None`).
+  Mejor una respuesta de texto limpia que una alucinación con forma de tool
+  call que nunca se ejecuta.
+- **"Modo degradado" en `JarvisCore.think()`**: si el `ModelRouter` agota
+  todos los proveedores configurados (incluido Ollama, si está habilitado)
+  y lanza `ProviderUnavailableError`, `think()` ya no deja que la excepción
+  reviente la conversación — responde con un mensaje claro en español y lo
+  guarda en el historial como cualquier otra respuesta del asistente. Esto
+  es un catch específico de `ProviderUnavailableError`: `ConversationValidationError`
+  (un bug real de historial corrupto) sigue propagándose sin cambios.
+- Tests: 2 nuevos en `test_model_router.py` (retiene `tools` para un
+  proveedor con `tool_calling=True`, lo retira para uno con `False`), 2
+  nuevos en `test_jarvis_core.py` (mensaje de modo degradado, y que
+  `ConversationValidationError` sigue sin capturarse), y cobertura de
+  dispatch/config para Ollama en `test_provider_factory.py` y
+  `test_config.py`.
+- Verificado en vivo contra el Ollama real instalado en esta máquina
+  (`mistral:latest`): (1) responde normalmente sin `tools`; (2) con un
+  schema de `tools` de por medio, el router lo retira y Ollama responde en
+  texto plano sin alucinar un tool call; (3) con un proveedor en la nube
+  roto y Ollama configurado como fallback, el `ModelRouter` cae a Ollama
+  automáticamente y responde; (4) sin ningún proveedor disponible (ni
+  siquiera Ollama), `JarvisCore.think()` devuelve el mensaje de modo
+  degradado en vez de reventar, y ese mensaje queda en el historial.
+
+**No incluido en Fase 12**: `llama-cpp-python` embebido (Ollama cubre la
+necesidad sin ese trabajo extra); descarga/gestión automática de modelos
+de Ollama desde JARVIS (el usuario instala Ollama y hace `ollama pull` por
+su cuenta, igual que instala Python o Git); STT/TTS offline forzado (ya son
+100% locales desde la Fase 3, no cambia nada acá); un modo "sin internet"
+explícito y detectado activamente — el modo degradado es reactivo (ocurre
+cuando todos los proveedores fallan), no un chequeo proactivo de
+conectividad.
+
+## Criterios de salida de Fase 12
+
+- [ ] `pytest` pasa sin errores (0 regresiones sobre el baseline de 317).
+- [ ] Con Ollama corriendo localmente y `OLLAMA_ENABLED=true`, el
+      `ModelRouter` puede usarlo como fallback si el proveedor primario
+      falla — verificado con una respuesta real, no mockeada.
+- [ ] El `ModelRouter` nunca le manda el schema de `tools` a un proveedor
+      con `tool_calling=False` registrado en `capabilities.py`.
+- [ ] Si absolutamente ningún proveedor responde, `JarvisCore.think()`
+      devuelve un mensaje claro de modo degradado en vez de propagar la
+      excepción — y ese mensaje queda en el historial de la conversación.
+- [ ] `ConversationValidationError` (bug real de historial) sigue
+      propagándose sin capturarse — el catch de modo degradado es
+      específico de `ProviderUnavailableError`, no un `except Exception`
+      amplio.
+- [ ] Sin `OLLAMA_ENABLED=true`, JARVIS funciona exactamente igual que
+      antes de esta fase (Ollama nunca aparece en el `ModelRouter`).
+
+Solo cuando estos criterios estén verificados se debe empezar la Fase 13.
+
+## Fase 12 Definitiva — Desktop App (extensión de la Fase 12)
+
+**Objetivo**: que JARVIS deje de sentirse como "un proyecto Python en una
+carpeta" y pase a ser una app de escritorio real — HUD animado con
+secciones de navegación, reactividad de audio real (no decorativa), bandeja
+del sistema, hotkey global, autostart con Windows, y confirmaciones de
+tools estructuradas. Reutiliza `JarvisCore`/`ModelRouter`/voz/visión/
+memoria/seguridad sin tocarlos — es una capa de UI/UX y de integración con
+el sistema operativo, no una reconstrucción del cerebro.
+
+Incluye:
+- **Vocabulario de estados real**: `_set_state()` ahora manda
+  `{name, detail}` en vez de un string — nuevos estados `executing`
+  (con el nombre de la tool) y `vision` (scanline/radar en el núcleo
+  durante `analizar_pantalla`), y un estado `error` real que antes no
+  existía (los fallos volvían silenciosamente a `idle`).
+- **`JarvisCore.on_tool_start`**: hook opcional (`None` por defecto, cero
+  impacto en callers existentes) que avisa qué tool se está por ejecutar
+  — mismo patrón que `AutomationEngine.on_result`. `JarvisCore` sigue sin
+  saber nada de GUI.
+- **Reactividad de audio real, no decorativa**: nivel RMS real del
+  micrófono (`on_level` en `PushToTalkRecorder`/`ContinuousListener`,
+  antes calculado y descartado) empuja el waveform mientras JARVIS
+  escucha. Del lado de TTS, `EdgeTTSProvider` pide a edge-tts sus eventos
+  reales `WordBoundary` (offsets en ticks de 100ns, verificado en vivo) y
+  los reproduce contra el reloj de pared mientras suena el audio —un pulso
+  por palabra real, no aleatorio—; `SapiTTSProvider` usa el evento real
+  `'started-word'` de pyttsx3/SAPI. Es reactividad por cronograma de
+  palabras, no análisis de amplitud de la señal (decodificar audio
+  agregaría una dependencia nueva y un punto de fragilidad para el
+  empaquetado — ver `docs/ARCHITECTURE.md`).
+- **Confirmaciones estructuradas**: `PermissionManager.authorize()` detecta
+  (duck typing) si el proveedor de confirmación implementa `confirm_tool()`
+  y le manda nombre/riesgo/detalles/parámetros por separado en vez de un
+  string aplanado — `ConsoleConfirmationProvider`/`AutoDenyConfirmationProvider`
+  no lo implementan y siguen exactamente igual que antes.
+- **Rediseño de HUD**: sidebar de navegación (Chat/Visión/Memoria/
+  Herramientas/Automatizaciones/Agentes/Estado/Configuración), panel de
+  proveedores LLM con estado real (`app/ui/provider_status.py`, reusa
+  `ModelRouter.status_report()` y `build_all_configured_providers()`;
+  NVIDIA configurado-pero-nunca-llamado muestra `PENDIENTE DE VALIDACIÓN`,
+  un `HealthStatus` nuevo puramente de presentación; Ollama tiene el único
+  probe de red proactivo permitido, acotado a `localhost` y solo cuando su
+  estado sigue `UNKNOWN`), panel de estado del sistema derivado de estado
+  real (nunca hardcodeado), métricas de hardware (CPU/RAM/red vía
+  `psutil`; GPU siempre `N/A` — no hay API confiable multi-vendor sin
+  agregar una dependencia específica de NVIDIA que mentiría en el resto
+  del hardware).
+- **Bandeja del sistema** (`app/ui/tray.py`, `pystray`): minimizar en vez
+  de cerrar (`window.events.closing`), menú Abrir/Escuchar/Estado/
+  Configuración/Salir.
+- **Hotkey global** (`app/ui/hotkey.py`, `pynput.keyboard.GlobalHotKeys`,
+  ya era una dependencia — cero librerías nuevas): `Ctrl+Alt+J` por
+  defecto, activa la escucha continua.
+- **Cierre ordenado**: `JarvisWindow.shutdown()` cancela toda tarea de
+  fondo (voz, wake word, motor de automatizaciones), para el hotkey y la
+  bandeja — antes de esto, cerrar la ventana simplemente abandonaba esas
+  tareas sin cancelarlas.
+- **Autostart** (`app/core/autostart.py`, `winreg`, `HKCU...\Run` —
+  por-usuario, reversible, sin admin): `enable_autostart()` /
+  `disable_autostart()` / `is_autostart_enabled()`, con prompt de primer
+  arranque persistido en `ui_state.json`.
+- Tests: ~70 nuevos (estados, `on_tool_start`, nivel de mic, WordBoundary
+  de edge-tts con conversión de ticks, evento `started-word` de SAPI,
+  confirmaciones estructuradas con regresión del camino plano, panel de
+  proveedores tabla por tabla, bandeja y hotkey con `pystray`/`pynput`
+  mockeados por completo, autostart contra una subclave de registro
+  descartable — nunca la `Run` real del usuario).
+- Verificado en vivo: `python main.py --gui` arranca sin excepciones,
+  procesa turnos reales (log confirma `[AI] task=... status=success`), y
+  la bandeja/hotkey/autostart fueron ejercitados manualmente durante la
+  corrida (el archivo `ui_state.json` quedó con `autostart_prompted: true`
+  tras la interacción real con el prompt de primer arranque).
+
+**Limitación honesta de esta verificación**: no pude capturar una captura
+de pantalla limpia de la ventana desde el entorno de automatización de
+esta sesión (las herramientas de captura devolvían el editor en primer
+plano en vez del compositor real del escritorio — una limitación del
+entorno de ejecución de comandos, no de JARVIS). El proceso corrió sin
+errores, proceso turnos reales de principio a fin, y el prompt de
+autostart quedó registrado como resuelto — evidencia indirecta de que la
+ventana sí se renderizó y fue usada en la pantalla real — pero la
+verificación visual del rediseño (colores, animaciones, disposición de
+paneles) queda pendiente de una revisión manual directa.
+
+**No incluido todavía**: empaquetado en `JARVIS.exe` (ver sección de
+empaquetado más abajo, es el siguiente paso), rebinding de hotkey en vivo
+desde la UI (solo se muestra, de solo lectura), formulario de "crear
+automatización" en el panel (el panel de Automatizaciones es de solo
+lectura + habilitar/deshabilitar).
+
+Fase 12 Definitiva es la última completada hasta ahora — queda pendiente
+la Fase 13 (Integración móvil).
