@@ -32,6 +32,9 @@ class Message:
     content: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[ToolResult] = field(default_factory=list)
+    # Imágenes adjuntas (Fase 11), como bytes PNG crudos — cada provider las
+    # traduce a su propio formato de wire (inline_data/image block/data URI).
+    images: list[bytes] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

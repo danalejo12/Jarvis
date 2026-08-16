@@ -90,7 +90,7 @@ async def test_delegate_reuses_the_same_permission_manager(db_path):
         def __init__(self) -> None:
             self.authorize_calls: list[str] = []
 
-        async def authorize(self, tool: Tool) -> bool:
+        async def authorize(self, tool: Tool, parameters: dict | None = None) -> bool:
             self.authorize_calls.append(tool.name)
             return False
 

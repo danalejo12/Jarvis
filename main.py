@@ -7,7 +7,9 @@ from typing import Any, Callable
 
 from app.ai.context import ConversationContext
 from app.ai.jarvis_core import JarvisCore
-from app.ai.providers.factory import create_llm_provider, get_api_key
+from app.ai.providers.factory import build_all_configured_providers, get_api_key
+from app.ai.routing.health import HealthStatus
+from app.ai.routing.router import ModelRouter
 from app.automation.engine import AutomationEngine
 from app.automation.factory import build_automation_engine
 from app.automation.models import Automation
@@ -19,8 +21,12 @@ from app.interfaces.tts_provider import TextToSpeechProvider
 from app.memory.vault import ObsidianVault
 from app.security.confirmation import AutoDenyConfirmationProvider
 from app.security.factory import ConfirmationProvider, build_permission_manager
+from app.security.file_policy import FileAccessPolicy
 from app.tools.agents import DelegateToAgentTool
 from app.tools.registry import build_tool_registry
+from app.tools.vision import ScreenAnalysisTool
+from app.ui.provider_status import ALL_PROVIDER_IDS
+from app.vision.capture import ScreenCapture
 from app.voice.continuous_listener import ContinuousListener
 from app.voice.factory import create_stt_provider, create_tts_provider
 
@@ -46,7 +52,12 @@ BASE_SYSTEM_PROMPT = (
     "investigación en tu memoria/archivos, gestión de archivos, control del "
     "sistema), considera usar 'delegar_tarea' en vez de resolverlas vos "
     "mismo con herramientas generales — el agente especializado suele dar "
-    "mejores resultados en su dominio."
+    "mejores resultados en su dominio.\n\n"
+    "También podés ver la pantalla: si el usuario pregunta qué hay en "
+    "pantalla, pide leer texto de una ventana, o identificar algo visual, "
+    "usa 'analizar_pantalla' en vez de decir que no podés verla — se "
+    "captura y analiza automáticamente, no hace falta que el usuario "
+    "adjunte nada."
 )
 
 
@@ -110,12 +121,23 @@ async def _run_with_automation_engine(engine: AutomationEngine, main_coro: Any) 
             await engine_task
 
 
+def _build_model_router(settings: Settings, vault: ObsidianVault) -> ModelRouter:
+    """Arma el `ModelRouter` (Fase 10): un `LLMProvider` más desde el punto
+    de vista de `JarvisCore` (Dependency Inversion, ARCHITECTURE.md sección
+    2) que internamente elige/hace fallback entre todos los proveedores que
+    tengan API key configurada, según el tipo de tarea, la capacidad
+    registrada y la salud reciente de cada uno."""
+    providers = build_all_configured_providers(settings, system_prompt=_build_system_prompt(vault))
+    return ModelRouter(providers, primary=settings.llm_provider, cost_mode=settings.ai_cost_mode)
+
+
 def _build_jarvis_core(
     settings: Settings, vault: ObsidianVault, confirmation: ConfirmationProvider | None = None
 ) -> JarvisCore:
-    provider = create_llm_provider(settings, system_prompt=_build_system_prompt(vault))
+    provider = _build_model_router(settings, vault)
     context = ConversationContext(settings.database_path)
-    tools = build_tool_registry(vault, include_blocked=settings.enable_blocked_tools)
+    file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
+    tools = build_tool_registry(vault, include_blocked=settings.enable_blocked_tools, file_policy=file_policy)
     permissions = build_permission_manager(settings, confirmation=confirmation)
     # delegar_tarea (Fase 9) no vive en build_tool_registry(): a diferencia
     # del resto de las tools, depende del provider y del permission_manager
@@ -127,7 +149,11 @@ def _build_jarvis_core(
         tools=tools,
         permission_manager=permissions,
     )
-    tools = {**tools, delegate.name: delegate}
+    # analizar_pantalla (Fase 11) tampoco vive en build_tool_registry() por
+    # la misma razón que delegar_tarea: depende del provider (necesita un
+    # proveedor con visión, vía el mismo ModelRouter), no solo del vault.
+    screen_analysis = ScreenAnalysisTool(screen_capture=ScreenCapture(), vision_provider=provider)
+    tools = {**tools, delegate.name: delegate, screen_analysis.name: screen_analysis}
     return JarvisCore(provider, context, tools=tools, permission_manager=permissions)
 
 
@@ -158,13 +184,16 @@ def _on_off(value: bool) -> tuple[str, str]:
 def _build_settings_summary(settings: Settings, tool_count: int) -> list[dict[str, Any]]:
     confirm_value, confirm_tone = _on_off(settings.confirm_medium_risk)
     blocked_value, blocked_tone = _on_off(settings.enable_blocked_tools)
+    configurados = ", ".join(sorted(build_all_configured_providers(settings))) or "ninguno"
 
     return [
         {
             "title": "CEREBRO",
             "rows": [
-                {"label": "Proveedor", "value": settings.llm_provider},
+                {"label": "Proveedor primario", "value": settings.llm_provider},
                 {"label": "Modelo", "value": settings.model},
+                {"label": "Modo de costo", "value": settings.ai_cost_mode},
+                {"label": "Proveedores configurados", "value": configurados},
             ],
         },
         {
@@ -198,6 +227,30 @@ def _build_settings_summary(settings: Settings, tool_count: int) -> list[dict[st
     ]
 
 
+def _print_provider_diagnostics(settings: Settings) -> None:
+    """`python main.py --providers`: muestra qué proveedores están
+    configurados y su estado, sin hacer ninguna llamada de red (no es un
+    health check en vivo — Fase 10.7 pide moderación con los health checks,
+    no generar tráfico solo para armar este reporte). Nunca imprime API
+    keys.
+    """
+    configurados = build_all_configured_providers(settings)
+    print(f"{'Provider':<14} {'Configurado':<14} {'Estado':<20}")
+    print("-" * 48)
+    for provider_id in ALL_PROVIDER_IDS:
+        esta_configurado = provider_id in configurados
+        if esta_configurado:
+            estado = f"{HealthStatus.UNKNOWN.value.upper()} (sin probar aún)"
+        else:
+            estado = HealthStatus.NOT_CONFIGURED.value.upper()
+        primario = " (primario)" if provider_id == settings.llm_provider else ""
+        print(f"{provider_id:<14} {('YES' if esta_configurado else 'NO'):<14} {estado:<20}{primario}")
+    print()
+    print(f"Modo de costo (AI_COST_MODE): {settings.ai_cost_mode}")
+    if not configurados:
+        print("Ningún proveedor configurado — agrega al menos una API key en .env.")
+
+
 def _run_gui(settings: Settings, vault: ObsidianVault, tool_count: int) -> None:
     from app.ui.gui_confirmation import GuiConfirmationProvider
     from app.ui.window import JarvisWindow
@@ -221,6 +274,10 @@ def _run_gui(settings: Settings, vault: ObsidianVault, tool_count: int) -> None:
         automation_engine=engine,
         continuous_listener=continuous_listener,
         wake_word=settings.wake_word,
+        settings=settings,
+        vault=vault,
+        minimize_to_tray=settings.minimize_to_tray,
+        global_hotkey=settings.global_hotkey,
     )
     window.run()
 
@@ -235,12 +292,20 @@ def main() -> None:
 
     gui_mode = "--gui" in sys.argv
     voice_mode = "--voice" in sys.argv
+    providers_mode = "--providers" in sys.argv
 
     settings = load_settings()
+
+    if providers_mode:
+        # Diagnóstico puro: no inicializa logging/DB/vault, no hace ninguna
+        # llamada de red — solo lee la configuración.
+        _print_provider_diagnostics(settings)
+        return
+
     setup_logging(settings)
     log = get_logger("main")
 
-    log.info("Iniciando JARVIS — Fase 9 (Agentes especializados)")
+    log.info("Iniciando JARVIS — Fase 12 (Offline)")
 
     init_db(settings.database_path)
     log.info("Base de datos lista en %s", settings.database_path)
@@ -249,18 +314,23 @@ def main() -> None:
     log.info("Vault de memoria configurado en %s", settings.obsidian_vault_path)
     log.info("Proveedor LLM configurado: %s (modelo: %s)", settings.llm_provider, settings.model)
 
-    # +1: delegar_tarea (Fase 9), que se agrega en _build_jarvis_core() y no
-    # forma parte de build_tool_registry() — ver el comentario ahí.
-    tool_count = len(build_tool_registry(vault, include_blocked=settings.enable_blocked_tools)) + 1
+    # +2: delegar_tarea (Fase 9) y analizar_pantalla (Fase 11), que se
+    # agregan en _build_jarvis_core() y no forman parte de
+    # build_tool_registry() — ver los comentarios ahí.
+    file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
+    tool_count = len(build_tool_registry(vault, include_blocked=settings.enable_blocked_tools, file_policy=file_policy)) + 2
 
     modo = "gráfica" if gui_mode else ("voz" if voice_mode else "texto")
+    configurados = ", ".join(sorted(build_all_configured_providers(settings)))
     print("=" * 42)
-    print(" JARVIS — Agentes especializados")
+    print(" JARVIS — Multi-Model Intelligence")
     print("=" * 42)
     print(f" Base de datos : {settings.database_path}")
     print(f" Vault         : {settings.obsidian_vault_path}")
     print(f" Logs          : {settings.log_dir}")
-    print(f" LLM provider  : {settings.llm_provider} ({settings.model})")
+    print(f" LLM primario  : {settings.llm_provider} ({settings.model})")
+    print(f" Proveedores configurados : {configurados or 'ninguno'}")
+    print(f" Modo de costo (AI_COST_MODE) : {settings.ai_cost_mode}")
     print(f" Tools activas : {tool_count}")
     print(f" Confirmar riesgo medio : {settings.confirm_medium_risk}")
     print(f" Tools bloqueadas habilitadas : {settings.enable_blocked_tools}")

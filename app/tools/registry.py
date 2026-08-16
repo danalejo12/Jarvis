@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from app.interfaces.tool import RiskLevel, Tool
 from app.memory.vault import ObsidianVault
+from app.security.file_policy import FileAccessPolicy
 from app.tools.apps import CloseAppTool, ListRunningAppsTool, OpenAppTool
 from app.tools.automation import CreateAutomationTool, ListAutomationsTool, ToggleAutomationTool
 from app.tools.files import ListDirectoryTool, ReadFileTool, WriteFileTool
@@ -11,16 +14,16 @@ from app.tools.terminal import RunCommandTool
 from app.tools.windows import ListWindowsTool, WindowActionTool
 
 
-def _base_tools() -> tuple[Tool, ...]:
+def _base_tools(file_policy: FileAccessPolicy) -> tuple[Tool, ...]:
     return (
         OpenAppTool(),
         CloseAppTool(),
         ListRunningAppsTool(),
         ListWindowsTool(),
         WindowActionTool(),
-        ReadFileTool(),
-        WriteFileTool(),
-        ListDirectoryTool(),
+        ReadFileTool(file_policy),
+        WriteFileTool(file_policy),
+        ListDirectoryTool(file_policy),
         SystemInfoTool(),
         RunCommandTool(),
     )
@@ -43,7 +46,9 @@ def _automation_tools(vault: ObsidianVault) -> tuple[Tool, ...]:
     )
 
 
-def build_tool_registry(vault: ObsidianVault, include_blocked: bool = False) -> dict[str, Tool]:
+def build_tool_registry(
+    vault: ObsidianVault, include_blocked: bool = False, file_policy: FileAccessPolicy | None = None
+) -> dict[str, Tool]:
     """Construye el registro de tools que `JarvisCore` expone al LLM.
 
     Las tools con `risk_level == RiskLevel.BLOCKED` (ej. `RunCommandTool`)
@@ -54,7 +59,8 @@ def build_tool_registry(vault: ObsidianVault, include_blocked: bool = False) -> 
     (`ENABLE_BLOCKED_TOOLS=true` en `.env`) — de todas formas
     `PermissionManager` seguirá pidiendo confirmación en cada uso.
     """
-    todas = _base_tools() + _memory_tools(vault) + _automation_tools(vault)
+    policy = file_policy or FileAccessPolicy((Path.cwd(), vault._vault_path))
+    todas = _base_tools(policy) + _memory_tools(vault) + _automation_tools(vault)
     if include_blocked:
         return {tool.name: tool for tool in todas}
     return {tool.name: tool for tool in todas if tool.risk_level != RiskLevel.BLOCKED}

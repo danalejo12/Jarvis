@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from anthropic import AsyncAnthropic
@@ -75,6 +76,23 @@ class AnthropicProvider(LLMProvider):
                 }
                 for result in message.tool_results
             ]
+            return {"role": message.role, "content": blocks}
+
+        if message.images:
+            blocks = []
+            if message.content:
+                blocks.append({"type": "text", "text": message.content})
+            blocks.extend(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": base64.b64encode(image).decode("ascii"),
+                    },
+                }
+                for image in message.images
+            )
             return {"role": message.role, "content": blocks}
 
         return {"role": message.role, "content": message.content}

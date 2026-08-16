@@ -108,6 +108,29 @@ async def test_generate_serializes_assistant_tool_calls_and_tool_results(patch_c
     }
 
 
+async def test_generate_serializes_images_as_base64_blocks(patch_client):
+    import base64
+
+    response = SimpleNamespace(content=[_text_block("veo un dashboard")], stop_reason="end_turn")
+    fake = patch_client(response)
+    provider = AnthropicProvider(api_key="test-key", model="claude-sonnet-5")
+    imagen = b"contenido-png-falso"
+
+    await provider.generate([Message(role="user", content="¿qué ves?", images=[imagen])])
+
+    sent = fake.messages.last_kwargs["messages"][0]
+    assert sent["role"] == "user"
+    assert sent["content"][0] == {"type": "text", "text": "¿qué ves?"}
+    assert sent["content"][1] == {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": base64.b64encode(imagen).decode("ascii"),
+        },
+    }
+
+
 async def test_generate_includes_system_prompt_when_set(patch_client):
     response = SimpleNamespace(content=[_text_block("ok")], stop_reason="end_turn")
     fake = patch_client(response)

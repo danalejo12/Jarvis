@@ -141,6 +141,31 @@ async def test_generate_serializes_tool_results_as_function_response(patch_clien
     assert function_response.response == {"result": "hi"}
 
 
+async def test_generate_includes_image_parts(patch_client):
+    fake_models = patch_client(_response([_text_part("veo un dashboard")]))
+    provider = GoogleProvider(api_key="test-key", model="gemini-2.5-flash")
+    imagen = b"contenido-png-falso"
+
+    await provider.generate([Message(role="user", content="¿qué ves?", images=[imagen])])
+
+    parts = fake_models.last_kwargs["contents"][0].parts
+    assert len(parts) == 2
+    assert parts[0].text == "¿qué ves?"
+    assert parts[1].inline_data.data == imagen
+    assert parts[1].inline_data.mime_type == "image/png"
+
+
+async def test_generate_handles_image_only_message_without_text(patch_client):
+    fake_models = patch_client(_response([_text_part("veo algo")]))
+    provider = GoogleProvider(api_key="test-key", model="gemini-2.5-flash")
+
+    await provider.generate([Message(role="user", content="", images=[b"png-bytes"])])
+
+    parts = fake_models.last_kwargs["contents"][0].parts
+    assert len(parts) == 1
+    assert parts[0].inline_data.data == b"png-bytes"
+
+
 async def test_thought_signature_is_captured_and_replayed(patch_client):
     fake_models = patch_client(
         _response([_function_call_part("call_1", "echo", {"text": "hi"}, thought_signature=b"opaque-sig")])

@@ -5,9 +5,12 @@ from typing import Any
 import pytest
 
 from app.ai.context import ConversationContext
-from app.ai.jarvis_core import JarvisCore
+from app.ai.conversation_validator import ConversationValidationError, validate_messages
+from app.ai.jarvis_core import MENSAJE_MODO_DEGRADADO, JarvisCore
+from app.ai.routing.errors import ProviderUnavailableError
 from app.database.db import init_db
 from app.interfaces.llm_provider import LLMProvider, LLMResponse, Message, ToolCall
+from app.interfaces.llm_provider import ToolResult as ToolResultMessage
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
 
 
@@ -132,7 +135,7 @@ class _FakePermissionManager:
         self.authorize_calls: list[str] = []
         self.log_calls: list[dict] = []
 
-    async def authorize(self, tool: Tool) -> bool:
+    async def authorize(self, tool: Tool, parameters: dict | None = None) -> bool:
         self.authorize_calls.append(tool.name)
         return self.authorized
 
@@ -179,3 +182,211 @@ async def test_think_blocks_tool_when_permission_manager_denies(context):
     assert tool_result.is_error is True
     assert "no autorizó" in tool_result.content
     assert permissions.log_calls[0]["authorized"] is False
+
+
+# --- regresión: el historial nunca debe llegar corrupto al proveedor -------
+# (bug real: truncar el historial a lo bruto partía un par tool_call/
+# tool_result por la mitad y Gemini rechazaba la conversación con 400)
+
+
+class _SecondToolCallTool(Tool):
+    name = "listar_ventanas"
+    description = "tool auxiliar para probar varias tools en una conversación"
+    risk_level = RiskLevel.SAFE
+    input_schema = {"type": "object", "properties": {}}
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        return ToolResult(success=True, output="ventana 1, ventana 2")
+
+
+class _AlternatingToolProvider(LLMProvider):
+    """Cada llamada impar dispara una tool, cada llamada par responde con
+    texto final — así cada `think()` hace exactamente una ronda de tool
+    calling. Valida en cada llamada que el historial recibido sea
+    estructuralmente válido: si `ConversationContext` alguna vez le manda
+    un tool_result huérfano, este provider lo detecta inmediatamente en vez
+    de esperar a que un proveedor real devuelva 400.
+    """
+
+    def __init__(self) -> None:
+        self.call_count = 0
+        self.received: list[list[Message]] = []
+
+    async def generate(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> LLMResponse:
+        problems = validate_messages(messages)
+        assert problems == [], f"historial inválido enviado al proveedor: {problems}"
+        self.received.append(messages)
+        self.call_count += 1
+
+        if self.call_count % 2 == 1:
+            call_id = f"call_{self.call_count}"
+            return LLMResponse(content="", tool_calls=[ToolCall(id=call_id, name="echo", input={"text": "x"})])
+        return LLMResponse(content=f"respuesta {self.call_count}")
+
+
+@pytest.mark.asyncio
+async def test_think_over_a_long_tool_calling_conversation_never_corrupts_the_history(tmp_path):
+    # max_messages chico a propósito: fuerza el truncamiento en casi cada
+    # turno, reproduciendo las condiciones reales del bug reportado.
+    db_path = tmp_path / "jarvis.db"
+    init_db(db_path)
+    context = ConversationContext(db_path, max_messages=5)
+    provider = _AlternatingToolProvider()
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()})
+
+    for i in range(25):
+        resultado = await core.think(f"pedido número {i}")
+        assert resultado  # cada turno debe seguir respondiendo, nunca reventar
+
+    assert provider.call_count == 50  # 2 llamadas al provider por cada think()
+
+
+@pytest.mark.asyncio
+async def test_think_supports_multiple_different_tools_in_one_conversation(context):
+    call_echo = ToolCall(id="call_1", name="echo", input={"text": "ping"})
+    call_windows = ToolCall(id="call_2", name="listar_ventanas", input={})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[call_echo]),
+            LLMResponse(content="", tool_calls=[call_windows]),
+            LLMResponse(content="Hice ambas cosas."),
+        ]
+    )
+    core = JarvisCore(
+        provider, context, tools={"echo": _EchoTool(), "listar_ventanas": _SecondToolCallTool()}
+    )
+
+    result = await core.think("usa echo y despues listar ventanas")
+
+    assert result == "Hice ambas cosas."
+    assert validate_messages(context.messages) == []
+
+
+@pytest.mark.asyncio
+async def test_think_repairs_a_leading_orphaned_tool_call_by_dropping_it(context):
+    # sanitize_messages() también repara un tool_calls huérfano al
+    # principio de la lista (además del caso de tool_results huérfano) —
+    # se descarta junto con lo que dependa de él, y la conversación sigue
+    # funcionando en vez de romperse.
+    context._messages.append(
+        Message(role="assistant", tool_calls=[ToolCall(id="huerfano", name="echo", input={})])
+    )
+    provider = _StubProvider([LLMResponse(content="respuesta normal")])
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()})
+
+    result = await core.think("otra cosa")
+
+    assert result == "respuesta normal"
+    # el historial que efectivamente se le mandó al provider ya no tiene el huérfano
+    assert all(not m.tool_calls for m in provider.calls[0])
+
+
+@pytest.mark.asyncio
+async def test_think_raises_a_clear_error_for_corruption_sanitize_cannot_fix(context):
+    # sanitize_messages() solo repara corrupción al PRINCIPIO de la lista
+    # (lo único que puede dejar el truncamiento). Un id de tool_result que
+    # no coincide con su tool_call, en medio de una conversación por lo
+    # demás normal, no es algo que se pueda "adivinar" cómo reparar — debe
+    # reportarse como error interno claro, nunca mandarse tal cual a un
+    # proveedor real.
+    context._messages.append(Message(role="user", content="hola"))
+    context._messages.append(
+        Message(role="assistant", tool_calls=[ToolCall(id="c1", name="echo", input={})])
+    )
+    context._messages.append(
+        Message(role="user", tool_results=[ToolResultMessage(tool_call_id="id_que_no_coincide", content="x")])
+    )
+    provider = _StubProvider([LLMResponse(content="no debería llegar a llamarse")])
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()})
+
+    with pytest.raises(ConversationValidationError):
+        await core.think("otra cosa")
+
+    assert provider.calls == []  # nunca se llegó a llamar al proveedor con el historial roto
+
+
+@pytest.mark.asyncio
+async def test_on_tool_start_fires_after_authorization_before_execution(context):
+    tool_call = ToolCall(id="call_1", name="echo", input={"text": "ping"})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="listo"),
+        ]
+    )
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()})
+    started: list[tuple[str, dict]] = []
+
+    async def _on_start(tool_name: str, parameters: dict) -> None:
+        started.append((tool_name, parameters))
+
+    core.on_tool_start = _on_start
+
+    await core.think("usa echo con ping")
+
+    assert started == [("echo", {"text": "ping"})]
+
+
+@pytest.mark.asyncio
+async def test_on_tool_start_does_not_fire_when_permission_denied(context):
+    tool_call = ToolCall(id="call_1", name="echo", input={"text": "ping"})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="denegado"),
+        ]
+    )
+    permissions = _FakePermissionManager(authorized=False)
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()}, permission_manager=permissions)
+    started: list[tuple[str, dict]] = []
+
+    async def _on_start(tool_name: str, parameters: dict) -> None:
+        started.append((tool_name, parameters))
+
+    core.on_tool_start = _on_start
+
+    await core.think("usa echo con ping")
+
+    assert started == []
+
+
+class _UnavailableProvider(LLMProvider):
+    """Simula que el `ModelRouter` agotó todos los proveedores (Fase 12,
+    modo degradado) — a diferencia de `ConversationValidationError`, que es
+    un bug real y debe seguir propagándose."""
+
+    async def generate(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> LLMResponse:
+        raise ProviderUnavailableError("ningún proveedor pudo responder")
+
+
+@pytest.mark.asyncio
+async def test_think_returns_degraded_mode_message_when_no_provider_is_available(context):
+    core = JarvisCore(_UnavailableProvider(), context)
+
+    result = await core.think("hola")
+
+    assert result == MENSAJE_MODO_DEGRADADO
+    # el mensaje degradado queda en el historial como cualquier otra respuesta
+    assert context.messages[-1].role == "assistant"
+    assert context.messages[-1].content == MENSAJE_MODO_DEGRADADO
+
+
+@pytest.mark.asyncio
+async def test_think_still_propagates_conversation_validation_errors_not_just_provider_errors(context):
+    # Regresión: catch específico de ProviderUnavailableError no debe volverse
+    # un `except Exception` amplio que se trague otros bugs reales.
+    context._messages.append(Message(role="user", content="hola"))
+    context._messages.append(
+        Message(role="assistant", tool_calls=[ToolCall(id="c1", name="echo", input={})])
+    )
+    context._messages.append(
+        Message(role="user", tool_results=[ToolResultMessage(tool_call_id="no_coincide", content="x")])
+    )
+    core = JarvisCore(_UnavailableProvider(), context, tools={"echo": _EchoTool()})
+
+    with pytest.raises(ConversationValidationError):
+        await core.think("otra cosa")

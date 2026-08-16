@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.ai.conversation_validator import sanitize_messages
 from app.database.db import connect
 from app.interfaces.llm_provider import Message, ToolCall, ToolResult
 
@@ -24,8 +25,8 @@ class ConversationContext:
     def messages(self) -> list[Message]:
         return list(self._messages)
 
-    def add_user_message(self, content: str) -> None:
-        self._append(Message(role="user", content=content))
+    def add_user_message(self, content: str, images: list[bytes] | None = None) -> None:
+        self._append(Message(role="user", content=content, images=images or []))
 
     def add_assistant_message(self, content: str, tool_calls: list[ToolCall] | None = None) -> None:
         self._append(Message(role="assistant", content=content, tool_calls=tool_calls or []))
@@ -36,7 +37,14 @@ class ConversationContext:
     def _append(self, message: Message) -> None:
         self._messages.append(message)
         if len(self._messages) > self._max_messages:
-            self._messages = self._messages[-self._max_messages :]
+            # No alcanza con `messages[-max:]` a lo bruto: si el corte cae
+            # entre una llamada a una tool y su respuesta, el proveedor
+            # (Gemini) rechaza TODA la conversación con 400 desde ahí en
+            # adelante ("function response turn debe venir inmediatamente
+            # después de un function call turn"). sanitize_messages()
+            # descarta también el tool_results huérfano que haya quedado
+            # como primer mensaje tras el recorte.
+            self._messages = sanitize_messages(self._messages[-self._max_messages :])
         self._persist(message)
 
     def _persist(self, message: Message) -> None:

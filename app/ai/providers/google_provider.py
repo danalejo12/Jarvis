@@ -115,4 +115,10 @@ class GoogleProvider(LLMProvider):
             ]
             return types.Content(role="user", parts=parts)
 
-        return types.Content(role=role, parts=[types.Part(text=message.content)])
+        parts: list[types.Part] = []
+        if message.content:
+            parts.append(types.Part(text=message.content))
+        parts.extend(types.Part.from_bytes(data=image, mime_type="image/png") for image in message.images)
+        if not parts:
+            parts = [types.Part(text="")]
+        return types.Content(role=role, parts=parts)

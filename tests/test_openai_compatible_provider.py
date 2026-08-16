@@ -106,6 +106,21 @@ async def test_generate_includes_system_prompt_as_first_message(patch_client):
     assert fake.last_kwargs["messages"][0] == {"role": "system", "content": "Eres JARVIS."}
 
 
+async def test_generate_serializes_images_as_data_uri(patch_client):
+    import base64
+
+    fake = patch_client(_response("veo un dashboard"))
+    provider = OpenAICompatibleProvider(api_key="test-key", model="llama-3.3-70b-versatile")
+    imagen = b"contenido-png-falso"
+
+    await provider.generate([Message(role="user", content="¿qué ves?", images=[imagen])])
+
+    sent = fake.last_kwargs["messages"][0]
+    assert sent["content"][0] == {"type": "text", "text": "¿qué ves?"}
+    b64 = base64.b64encode(imagen).decode("ascii")
+    assert sent["content"][1] == {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}
+
+
 async def test_client_receives_base_url(monkeypatch):
     captured: dict[str, Any] = {}
 

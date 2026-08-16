@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
@@ -96,5 +97,18 @@ class OpenAICompatibleProvider(LLMProvider):
                 {"role": "tool", "tool_call_id": result.tool_call_id, "content": result.content}
                 for result in message.tool_results
             ]
+
+        if message.images:
+            parts: list[dict[str, Any]] = []
+            if message.content:
+                parts.append({"type": "text", "text": message.content})
+            parts.extend(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{base64.b64encode(image).decode('ascii')}"},
+                }
+                for image in message.images
+            )
+            return [{"role": message.role, "content": parts}]
 
         return [{"role": message.role, "content": message.content}]
