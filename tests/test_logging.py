@@ -3,7 +3,7 @@ from __future__ import annotations
 from app.core.config import load_settings
 from app.core.logging_setup import get_logger, setup_logging
 
-_ENV_VARS = ["LOG_DIR", "DATABASE_PATH", "OBSIDIAN_VAULT_PATH"]
+_ENV_VARS = ["LOG_DIR", "DATABASE_PATH", "OBSIDIAN_VAULT_PATH", "DEBUG", "JARVIS_TIMEZONE"]
 
 
 def test_setup_logging_creates_log_file(tmp_path, monkeypatch):
