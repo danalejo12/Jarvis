@@ -20,4 +20,6 @@ def build_automation_engine(
         core_factory=core_factory,
         check_interval_seconds=settings.automation_check_interval_seconds,
         on_result=on_result,
+        run_on_first_check=settings.automation_run_on_first_check,
+        timezone=settings.timezone,
     )

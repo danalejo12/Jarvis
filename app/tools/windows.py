@@ -35,6 +35,12 @@ class WindowActionTool(Tool):
         "'restaurar', 'cerrar'."
     )
     risk_level = RiskLevel.LOW
+
+    def risk_for(self, parameters: dict[str, Any]) -> RiskLevel:
+        return RiskLevel.HIGH if parameters.get("accion") == "cerrar" else RiskLevel.LOW
+
+    def confirmation_details(self, parameters: dict[str, Any]) -> str:
+        return f"Ventana: {parameters.get('titulo', '')}\nOperacion: {parameters.get('accion', '')}"
     input_schema = {
         "type": "object",
         "properties": {

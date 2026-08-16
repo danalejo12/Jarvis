@@ -26,22 +26,39 @@ def validate_trigger(trigger: str) -> None:
     )
 
 
-def is_due(trigger: str, last_run: datetime | None, now: datetime) -> bool:
+def is_due(
+    trigger: str, last_run: datetime | None, now: datetime, *, run_on_first_check: bool = True
+) -> bool:
     """Decide si un trigger debería dispararse en este momento (`now`), dado
-    cuándo corrió por última vez (`last_run`, `None` si nunca)."""
+    cuándo corrió por última vez (`last_run`, `None` si nunca).
+
+    `run_on_first_check` decide qué pasa la primera vez que se evalúa una
+    automatización que nunca corrió (`last_run is None`): con `True`
+    (default) corre apenas se cumple la condición de horario/intervalo,
+    aunque eso sea "ahora mismo" — ej. un `every:30m` recién creado, o un
+    `daily@08:00` que JARVIS no vio porque estaba cerrado se "pone al día"
+    apenas arranca. Con `False`, espera a la PRÓXIMA ocurrencia en vez de
+    ponerse al día la primera vez. No aplica a `once:`: no tiene una
+    "próxima ocurrencia" a la que esperar (esperar significaría no correr
+    nunca), así que siempre respeta su fecha/hora exacta.
+    """
     match = _DAILY.match(trigger)
     if match:
         hour, minute = int(match.group(1)), int(match.group(2))
         scheduled_today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if now < scheduled_today:
             return False
-        return last_run is None or last_run < scheduled_today
+        if last_run is None:
+            return run_on_first_check
+        return last_run < scheduled_today
 
     match = _EVERY.match(trigger)
     if match:
         amount, unit = int(match.group(1)), match.group(2)
         delta = timedelta(minutes=amount) if unit == "m" else timedelta(hours=amount)
-        return last_run is None or now - last_run >= delta
+        if last_run is None:
+            return run_on_first_check
+        return now - last_run >= delta
 
     match = _ONCE.match(trigger)
     if match:

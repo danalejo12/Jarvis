@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from app.core.config import load_settings
 
 _ENV_VARS = [
@@ -9,7 +11,15 @@ _ENV_VARS = [
     "GROQ_API_KEY",
     "OPENROUTER_API_KEY",
     "ANTHROPIC_API_KEY",
+    "NVIDIA_API_KEY",
+    "NVIDIA_MODEL",
+    "NVIDIA_BASE_URL",
+    "OLLAMA_ENABLED",
+    "OLLAMA_MODEL",
+    "OLLAMA_BASE_URL",
+    "AI_COST_MODE",
     "OBSIDIAN_VAULT_PATH",
+    "WORKSPACE_PATH", "DOCUMENTS_ALLOWED", "JARVIS_TIMEZONE", "AUTOMATION_RUN_ON_FIRST_CHECK",
     "STT_PROVIDER",
     "TTS_PROVIDER",
     "TTS_VOICE",
@@ -24,6 +34,8 @@ _ENV_VARS = [
     "DATABASE_PATH",
     "LOG_DIR",
     "LOG_LEVEL",
+    "MINIMIZE_TO_TRAY",
+    "GLOBAL_HOTKEY",
 ]
 
 
@@ -44,9 +56,17 @@ def test_defaults_when_no_env(tmp_path, monkeypatch):
     assert settings.confirm_medium_risk is True
     assert settings.enable_blocked_tools is False
     assert settings.automation_check_interval_seconds == 30
+    assert settings.automation_run_on_first_check is False
+    assert settings.timezone == "UTC"
     assert settings.debug is False
     assert settings.database_path.is_absolute()
     assert settings.obsidian_vault_path.is_absolute()
+    assert settings.ollama_enabled is False
+    assert settings.ollama_model == "mistral:latest"
+    assert settings.ollama_base_url == "http://localhost:11434/v1"
+    assert settings.ai_cost_mode == "free_only"
+    assert settings.minimize_to_tray is True
+    assert settings.global_hotkey == "<ctrl>+<alt>+j"
 
 
 def test_env_file_overrides_defaults(tmp_path, monkeypatch):
@@ -57,7 +77,10 @@ def test_env_file_overrides_defaults(tmp_path, monkeypatch):
     env_file.write_text(
         "LLM_PROVIDER=groq\nMODEL=llama-3.3-70b-versatile\nDEBUG=true\nWAKE_WORD=friday\n"
         "CONFIRM_MEDIUM_RISK=false\nENABLE_BLOCKED_TOOLS=true\nAUTOMATION_CHECK_INTERVAL=10\n"
-        "TTS_PROVIDER=local\nTTS_VOICE=es-ES-AlvaroNeural\n",
+        "TTS_PROVIDER=local\nTTS_VOICE=es-ES-AlvaroNeural\n"
+        "JARVIS_TIMEZONE=America/Bogota\nAUTOMATION_RUN_ON_FIRST_CHECK=true\n"
+        "OLLAMA_ENABLED=true\nOLLAMA_MODEL=llama3.2\nOLLAMA_BASE_URL=http://localhost:9999/v1\n"
+        "AI_COST_MODE=any\nMINIMIZE_TO_TRAY=false\nGLOBAL_HOTKEY=<ctrl>+<shift>+j\n",
         encoding="utf-8",
     )
 
@@ -72,6 +95,33 @@ def test_env_file_overrides_defaults(tmp_path, monkeypatch):
     assert settings.automation_check_interval_seconds == 10
     assert settings.tts_provider == "local"
     assert settings.tts_voice == "es-ES-AlvaroNeural"
+    assert settings.timezone == "America/Bogota"
+    assert settings.automation_run_on_first_check is True
+    assert settings.ollama_enabled is True
+    assert settings.ollama_model == "llama3.2"
+    assert settings.ollama_base_url == "http://localhost:9999/v1"
+    assert settings.ai_cost_mode == "any"
+    assert settings.minimize_to_tray is False
+    assert settings.global_hotkey == "<ctrl>+<shift>+j"
+
+
+def test_llm_provider_ollama_is_accepted(tmp_path, monkeypatch):
+    for var in _ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+
+    settings = load_settings(env_file=tmp_path / "does_not_exist.env")
+
+    assert settings.llm_provider == "ollama"
+
+
+def test_invalid_timezone_raises(tmp_path, monkeypatch):
+    for var in _ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("JARVIS_TIMEZONE", "no es una zona valida")
+
+    with pytest.raises(ValueError):
+        load_settings(env_file=tmp_path / "does_not_exist.env")
 
 
 def test_api_keys_are_never_in_repr(tmp_path, monkeypatch):

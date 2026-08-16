@@ -8,11 +8,12 @@ __pycache__/
 .env
 
 # Datos y logs generados en runtime
-data/*.db
-logs/*.log
+data/
+logs/
+ui_state.json
 
 # Obsidian (config local del editor, no la memoria en sí)
-JARVIS_VAULT/.obsidian/
+JARVIS_VAULT/
 
 # Testing / cobertura
 .pytest_cache/

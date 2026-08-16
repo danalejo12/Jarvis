@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Awaitable, Callable
 
 from app.ai.jarvis_core import JarvisCore
@@ -40,11 +41,20 @@ class AutomationEngine:
         core_factory: Callable[[], JarvisCore],
         check_interval_seconds: int = DEFAULT_CHECK_INTERVAL_SECONDS,
         on_result: Callable[[Automation, str], Awaitable[None]] | None = None,
+        run_on_first_check: bool = True,
+        timezone: str = "UTC",
     ) -> None:
         self._vault = vault
         self._core_factory = core_factory
         self._check_interval = check_interval_seconds
         self.on_result = on_result
+        # Ver el docstring de `is_due` (app/automation/triggers.py):
+        # controla si una automatización que nunca corrió se "pone al día"
+        # apenas JARVIS arranca/la revisa por primera vez, o espera a su
+        # próxima ocurrencia normal (default True, no cambia el
+        # comportamiento histórico salvo que se configure explícitamente).
+        self._run_on_first_check = run_on_first_check
+        self._timezone = ZoneInfo(timezone)
 
     async def run_forever(self) -> None:
         while True:
@@ -55,14 +65,16 @@ class AutomationEngine:
         """Revisa todas las automatizaciones y ejecuta las que les toque.
         Expuesto por separado de `run_forever` para poder probarlo/forzarlo
         sin esperar al intervalo."""
-        now = now or datetime.now()
+        now = now or datetime.now(self._timezone)
         for automation in await asyncio.to_thread(list_automations, self._vault):
             if not automation.enabled:
                 continue
 
             last_run = datetime.fromisoformat(automation.last_run) if automation.last_run else None
+            if last_run is not None and now.tzinfo is not None and last_run.tzinfo is None:
+                last_run = last_run.replace(tzinfo=self._timezone)
             try:
-                due = is_due(automation.trigger, last_run, now)
+                due = is_due(automation.trigger, last_run, now, run_on_first_check=self._run_on_first_check)
             except ValueError:
                 log.warning(
                     "Automatización '%s' tiene un trigger inválido: '%s' — se ignora.",

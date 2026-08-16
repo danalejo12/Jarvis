@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
@@ -30,6 +31,13 @@ class RunCommandTool(Tool):
 
     def __init__(self, timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS) -> None:
         self._timeout_seconds = timeout_seconds
+
+    def confirmation_details(self, parameters: dict[str, Any]) -> str:
+        return (
+            "Programa: powershell.exe\n"
+            f"Comando: {parameters.get('comando', '')}\n"
+            f"Directorio: {Path.cwd()}\nRiesgo: BLOQUEADO"
+        )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         comando = kwargs["comando"]

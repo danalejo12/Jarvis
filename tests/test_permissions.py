@@ -88,6 +88,52 @@ async def test_blocked_risk_always_asks_with_strong_wording():
     assert "BLOQUEADO" in confirmation.messages[0]
 
 
+class _FakeStructuredConfirmation:
+    """Simula un proveedor que SÍ implementa confirm_tool (ej.
+    GuiConfirmationProvider, Fase 12 Definitiva) — no implementa confirm()
+    en absoluto, para probar que PermissionManager nunca lo necesita cuando
+    confirm_tool está disponible."""
+
+    def __init__(self, answer: bool) -> None:
+        self.answer = answer
+        self.calls: list[dict] = []
+
+    async def confirm_tool(self, **kwargs: Any) -> bool:
+        self.calls.append(kwargs)
+        return self.answer
+
+
+async def test_authorize_uses_confirm_tool_when_available_with_structured_fields():
+    confirmation = _FakeStructuredConfirmation(answer=True)
+    manager = PermissionManager(confirmation, _FakeAudit())
+    tool = _StubTool("escribir_archivo", RiskLevel.MEDIUM)
+
+    autorizado = await manager.authorize(tool, {"ruta": "x.txt"})
+
+    assert autorizado is True
+    assert len(confirmation.calls) == 1
+    llamada = confirmation.calls[0]
+    assert llamada["tool_name"] == "escribir_archivo"
+    assert llamada["risk_level"] == RiskLevel.MEDIUM
+    assert llamada["parameters"] == {"ruta": "x.txt"}
+    assert "riesgo medio" in llamada["risk_label"]
+    assert llamada["details"]  # tool.confirmation_details() no vacío
+
+
+async def test_authorize_falls_back_to_flattened_confirm_when_confirm_tool_absent():
+    # Regresión: ConsoleConfirmationProvider/AutoDenyConfirmationProvider no
+    # implementan confirm_tool — deben seguir funcionando por el camino
+    # flatten-a-un-string de siempre, sin ningún cambio de comportamiento.
+    confirmation = _FakeConfirmation(answer=True)
+    manager = PermissionManager(confirmation, _FakeAudit())
+
+    autorizado = await manager.authorize(_StubTool("escribir_archivo", RiskLevel.MEDIUM))
+
+    assert autorizado is True
+    assert len(confirmation.messages) == 1
+    assert "escribir_archivo" in confirmation.messages[0]
+
+
 def test_log_delegates_to_audit():
     audit = _FakeAudit()
     manager = PermissionManager(_FakeConfirmation(answer=True), audit)

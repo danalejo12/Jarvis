@@ -105,6 +105,28 @@ async def test_check_once_without_on_result_does_not_raise(vault):
     await engine.check_once(now=datetime(2026, 8, 15, 8, 0))  # no debe lanzar
 
 
+async def test_check_once_respects_run_on_first_check_false(vault):
+    # every:30m recién creado (nunca corrió): con run_on_first_check=False
+    # no debe dispararse en el primer chequeo.
+    save_automation(vault, Automation(name="Café", trigger="every:30m", prompt="x"))
+    core = _FakeCore()
+    engine = AutomationEngine(vault, _factory(core), run_on_first_check=False)
+
+    await engine.check_once(now=datetime(2026, 8, 15, 12, 0))
+
+    assert core.prompts == []
+
+
+async def test_check_once_run_on_first_check_true_is_the_default(vault):
+    save_automation(vault, Automation(name="Café", trigger="every:30m", prompt="x"))
+    core = _FakeCore()
+    engine = AutomationEngine(vault, _factory(core))  # sin pasar run_on_first_check
+
+    await engine.check_once(now=datetime(2026, 8, 15, 12, 0))
+
+    assert core.prompts  # se disparó en el primer chequeo, comportamiento histórico
+
+
 async def test_check_once_creates_a_fresh_core_per_run(vault):
     save_automation(vault, Automation(name="A", trigger="daily@08:00", prompt="a"))
     save_automation(vault, Automation(name="B", trigger="daily@08:00", prompt="b"))

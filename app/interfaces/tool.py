@@ -31,6 +31,13 @@ class Tool(ABC):
     risk_level: RiskLevel
     input_schema: dict[str, Any]
 
+    def risk_for(self, parameters: dict[str, Any]) -> RiskLevel:
+        """Permite que una operacion concreta eleve el riesgo de la tool."""
+        return self.risk_level
+
+    def confirmation_details(self, parameters: dict[str, Any]) -> str:
+        return "\n".join(f"{key}: {value}" for key, value in parameters.items()) or "Sin parametros."
+
     @abstractmethod
     async def execute(self, **kwargs: Any) -> ToolResult:
         ...
