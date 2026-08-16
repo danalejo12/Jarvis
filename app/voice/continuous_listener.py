@@ -42,13 +42,17 @@ class ContinuousListener:
         self,
         stop_event: threading.Event,
         on_speech_start: Callable[[], None] | None = None,
+        on_level: Callable[[float], None] | None = None,
     ) -> np.ndarray:
         """Bloquea hasta grabar una frase completa (voz seguida de
         `silence_duration` segundos de silencio) o hasta que `stop_event` se
         active desde otro hilo (ej. el usuario apagó el micrófono desde la
         UI). Llama a `on_speech_start()` (si se pasa) apenas detecta que
         alguien empezó a hablar — pensado para que el caller (la UI) pueda
-        reaccionar visualmente sin tener que hacer polling.
+        reaccionar visualmente sin tener que hacer polling. `on_level`, si se
+        pasa, se llama en cada frame con el nivel RMS (0..1 aprox.),
+        independientemente de si se considera voz o silencio — pensado para
+        animar un waveform en tiempo real (Fase 12 Definitiva).
 
         Devuelve un array vacío si se canceló antes de detectar voz.
         Bloqueante — llamar desde un hilo aparte (ej. `asyncio.to_thread`).
@@ -61,6 +65,8 @@ class ContinuousListener:
             if done.is_set():
                 return
             energy = float(np.sqrt(np.mean(np.square(indata))))
+            if on_level is not None:
+                on_level(energy)
             now = time.monotonic()
 
             if energy > self._silence_threshold:

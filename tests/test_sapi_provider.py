@@ -20,6 +20,7 @@ class _FakeEngine:
         self._props: dict[str, Any] = {}
         self.said: list[str] = []
         self.stopped = False
+        self._listeners: dict[str, Any] = {}
 
     def getProperty(self, name: str) -> Any:
         if name == "voices":
@@ -29,11 +30,31 @@ class _FakeEngine:
     def setProperty(self, name: str, value: Any) -> None:
         self._props[name] = value
 
+    def connect(self, topic: str, cb: Any) -> None:
+        self._listeners[topic] = cb
+
+    def fire_word(self, name: str, location: int, length: int) -> None:
+        """Simula el evento real 'started-word' de pyttsx3/SAPI5 — el test
+        lo dispara manualmente antes/durante runAndWait(), ya que este fake
+        no reproduce audio de verdad."""
+        listener = self._listeners.get("started-word")
+        if listener is not None:
+            listener(name, location, length)
+
     def say(self, text: str) -> None:
         self.said.append(text)
+        self._text_said = text
 
     def runAndWait(self) -> None:
-        pass
+        # El driver real dispara 'started-word' por cada palabra durante la
+        # reproducción; este fake lo simula recorriendo `text` por espacios,
+        # cada uno con su (location, length) real dentro del string.
+        text = getattr(self, "_text_said", "")
+        cursor = 0
+        for word in text.split(" "):
+            location = text.index(word, cursor)
+            self.fire_word(word, location, len(word))
+            cursor = location + len(word)
 
     def stop(self) -> None:
         self.stopped = True
@@ -88,3 +109,21 @@ async def test_speak_with_empty_text_does_nothing(patch_pyttsx3):
     await provider.speak("   ")
 
     assert len(patch_pyttsx3) == engines_before
+
+
+async def test_speak_calls_on_word_with_correct_substrings(patch_pyttsx3):
+    provider = SapiTTSProvider(language="es")
+    words: list[str] = []
+
+    await provider.speak("Hola JARVIS amigo", on_word=words.append)
+
+    assert words == ["Hola", "JARVIS", "amigo"]
+
+
+async def test_speak_without_on_word_does_not_register_a_listener(patch_pyttsx3):
+    provider = SapiTTSProvider(language="es")
+
+    await provider.speak("Hola")  # no debe lanzar sin on_word
+
+    speak_engine = patch_pyttsx3[-1]
+    assert "started-word" not in speak_engine._listeners

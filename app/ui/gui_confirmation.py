@@ -46,6 +46,47 @@ class GuiConfirmationProvider:
         finally:
             self._pending.pop(request_id, None)
 
+    async def confirm_tool(
+        self,
+        *,
+        tool_name: str,
+        description: str,
+        risk_level: Any,
+        risk_label: str,
+        details: str,
+        parameters: dict[str, Any],
+    ) -> bool:
+        """Variante estructurada de `confirm()` (Fase 12 Definitiva): en vez
+        de un único string aplanado, le manda a la UI el nombre de la tool,
+        el nivel de riesgo y los parámetros por separado, para que el modal
+        pueda mostrar una insignia de riesgo con color y una tabla de
+        parámetros en vez de solo texto libre. `PermissionManager` llama a
+        este método si existe (duck typing) — `ConsoleConfirmationProvider`/
+        `AutoDenyConfirmationProvider` no lo implementan y siguen usando
+        `confirm()` sin ningún cambio."""
+        if self._window is None or self._loop is None:
+            raise RuntimeError("GuiConfirmationProvider no está conectado a una ventana todavía.")
+
+        request_id = uuid.uuid4().hex
+        future: asyncio.Future[bool] = self._loop.create_future()
+        self._pending[request_id] = future
+        payload = {
+            "requestId": request_id,
+            "toolName": tool_name,
+            "description": description,
+            "riskLevel": int(risk_level),
+            "riskLabel": risk_label,
+            "details": details,
+            "parameters": parameters,
+        }
+        self._window.evaluate_js(
+            f"window.jarvisUI.dispatch('showConfirmStructured', {json.dumps(payload)})"
+        )
+        try:
+            return await future
+        finally:
+            self._pending.pop(request_id, None)
+
     def resolve(self, request_id: str, answer: bool) -> None:
         """Llamado desde el bridge JS (hilo del webview) cuando el usuario
         responde el modal."""

@@ -102,3 +102,21 @@ def test_wait_for_key_press_and_record_while_held_are_independently_callable(mon
     audio = recorder.record_while_held()
 
     np.testing.assert_allclose(audio, [0.5])
+
+
+def test_record_while_held_reports_rms_level_per_frame(monkeypatch):
+    # Fase 12 Definitiva: on_level() debe recibir el RMS real de cada frame,
+    # para que la UI anime un waveform en vivo mientras se graba.
+    chunk = np.full((4, 1), 0.1, dtype=np.float32)
+    recorder = PushToTalkRecorder(hotkey="f9")
+
+    monkeypatch.setattr(ptt_module.sd, "InputStream", lambda **kw: _FakeInputStream([chunk], **kw))
+    monkeypatch.setattr(
+        ptt_module.keyboard, "Listener", _fake_listener_factory(ptt_module.keyboard.Key.f9)
+    )
+
+    levels: list[float] = []
+    recorder.record_while_held(on_level=levels.append)
+
+    assert len(levels) == 1
+    assert levels[0] == pytest.approx(0.1, abs=1e-6)

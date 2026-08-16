@@ -16,74 +16,172 @@
       <span class="brand-mark">◈</span>
       <span class="brand-text">J.A.R.V.I.S.</span>
     </div>
+    <div class="hw-metrics" id="hwMetrics">
+      <span class="hw-item" data-hw="cpu"><span class="hw-label">CPU</span><span class="hw-value">--%</span></span>
+      <span class="hw-item" data-hw="ram"><span class="hw-label">RAM</span><span class="hw-value">--%</span></span>
+      <span class="hw-item" data-hw="gpu"><span class="hw-label">GPU</span><span class="hw-value">N/A</span></span>
+      <span class="hw-item" data-hw="net"><span class="hw-label">RED</span><span class="hw-value">-- KB/s</span></span>
+    </div>
+    <span class="clock" id="clock">--:--:--</span>
     <div class="status-chip" id="statusChip">
       <span class="status-dot"></span>
       <span id="statusText">INICIALIZANDO</span>
     </div>
-    <button class="icon-btn" id="settingsBtn" title="Sistema">⚙</button>
   </header>
 
-  <main class="stage">
-    <div class="core-wrap">
-      <canvas id="particles" class="particles"></canvas>
+  <div class="body-layout">
+    <nav class="sidebar" id="sidebar">
+      <button class="nav-item active" data-panel="chat"><span class="nav-icon">💬</span><span>Chat</span></button>
+      <button class="nav-item" data-panel="vision"><span class="nav-icon">👁</span><span>Visión</span></button>
+      <button class="nav-item" data-panel="memory"><span class="nav-icon">🗂</span><span>Memoria</span></button>
+      <button class="nav-item" data-panel="tools"><span class="nav-icon">🛠</span><span>Herramientas</span></button>
+      <button class="nav-item" data-panel="automations"><span class="nav-icon">⏱</span><span>Automatizaciones</span></button>
+      <button class="nav-item" data-panel="agents"><span class="nav-icon">🤖</span><span>Agentes</span></button>
+      <button class="nav-item" data-panel="status"><span class="nav-icon">📡</span><span>Estado</span></button>
+      <button class="nav-item" data-panel="config"><span class="nav-icon">⚙</span><span>Configuración</span></button>
+    </nav>
 
-      <div class="core" id="core">
-        <div class="ring ring-outer"></div>
-        <div class="ring ring-outer ring-outer-2"></div>
-        <div class="ring ring-mid"></div>
-        <div class="ring ring-inner"></div>
-        <div class="core-glow"></div>
-        <div class="core-center">
-          <div class="waveform" id="waveform">
-            <span></span><span></span><span></span><span></span><span></span>
-            <span></span><span></span><span></span><span></span>
+    <section class="view active" id="view-chat" data-view="chat">
+      <main class="stage">
+        <div class="core-wrap">
+          <canvas id="particles" class="particles"></canvas>
+
+          <div class="core" id="core">
+            <div class="ring ring-outer"></div>
+            <div class="ring ring-outer ring-outer-2"></div>
+            <div class="ring ring-mid"></div>
+            <div class="ring ring-inner"></div>
+            <div class="core-glow"></div>
+            <div class="scan-sweep"></div>
+            <div class="core-center">
+              <div class="waveform" id="waveform">
+                <span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <svg class="ticks" viewBox="0 0 200 200">
+              <circle cx="100" cy="100" r="94" />
+            </svg>
+          </div>
+
+          <div class="state-label" id="stateLabel">INICIALIZANDO</div>
+          <div class="hint" id="hint">&nbsp;</div>
+        </div>
+
+        <section class="console">
+          <div class="console-header">
+            <span>REGISTRO DE ACTIVIDAD</span>
+            <span class="console-line"></span>
+          </div>
+          <div class="console-log" id="log"></div>
+        </section>
+      </main>
+
+      <aside class="side-panels">
+        <section class="info-panel" id="panelProviders">
+          <div class="info-panel-header">PROVEEDORES LLM</div>
+          <div class="info-panel-body" id="providersBody"><div class="empty-hint">Cargando…</div></div>
+        </section>
+        <section class="info-panel" id="panelSystem">
+          <div class="info-panel-header">ESTADO DEL SISTEMA</div>
+          <div class="info-panel-body" id="systemStatusBody"><div class="empty-hint">Cargando…</div></div>
+        </section>
+        <section class="info-panel voice-panel">
+          <div class="info-panel-header">CONTROL DE VOZ</div>
+          <div class="info-panel-body voice-panel-body">
+            <button type="button" id="micBtn" class="mic-btn" hidden title="Activar escucha por voz">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z" />
+                <path d="M19 11a7 7 0 0 1-14 0" />
+                <line x1="12" y1="18" x2="12" y2="22" />
+                <line x1="8" y1="22" x2="16" y2="22" />
+              </svg>
+            </button>
+            <div class="voice-hotkey" id="voiceHotkeyHint">Hotkey: —</div>
+          </div>
+        </section>
+      </aside>
+
+      <footer class="composer">
+        <span class="composer-caret">›</span>
+        <input id="textInput" type="text" placeholder="Escribe un mensaje para JARVIS..." autocomplete="off" />
+        <button id="sendBtn" class="send-btn">ENVIAR</button>
+      </footer>
+    </section>
+
+    <section class="view" id="view-vision" data-view="vision">
+      <div class="panel-page">
+        <h2>Visión</h2>
+        <p class="panel-desc">
+          JARVIS puede capturar y analizar tu pantalla actual con un modelo de IA con visión —
+          preguntale qué hay abierto, que lea texto de una ventana, o que identifique algo visual.
+          Como cualquier herramienta de riesgo medio, va a pedir tu confirmación antes de capturar.
+        </p>
+        <button type="button" class="quick-action-btn" id="visionQuickBtn">👁 Analizar pantalla ahora</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-memory" data-view="memory">
+      <div class="panel-page">
+        <h2>Memoria</h2>
+        <div id="memoryBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-tools" data-view="tools">
+      <div class="panel-page">
+        <h2>Herramientas</h2>
+        <div id="toolsBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-automations" data-view="automations">
+      <div class="panel-page">
+        <h2>Automatizaciones</h2>
+        <div id="automationsBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-agents" data-view="agents">
+      <div class="panel-page">
+        <h2>Agentes especializados</h2>
+        <div id="agentsBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-status" data-view="status">
+      <div class="panel-page">
+        <h2>Estado del sistema</h2>
+        <div id="fullSystemStatusBody"><div class="empty-hint">Cargando…</div></div>
+        <h2>Proveedores</h2>
+        <div id="fullProvidersBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-config" data-view="config">
+      <div class="panel-page">
+        <h2>Configuración</h2>
+        <div class="config-toggles">
+          <div class="config-row">
+            <span>Iniciar con Windows</span>
+            <button class="toggle-btn" id="autostartToggle" data-on="false">Cargando…</button>
+          </div>
+          <div class="config-row">
+            <span>Hotkey global</span>
+            <span class="config-value" id="hotkeyDisplay">—</span>
           </div>
         </div>
-        <svg class="ticks" viewBox="0 0 200 200">
-          <circle cx="100" cy="100" r="94" />
-        </svg>
+        <div class="settings-body" id="settingsBody"></div>
       </div>
-
-      <div class="state-label" id="stateLabel">INICIALIZANDO</div>
-      <div class="hint" id="hint">&nbsp;</div>
-    </div>
-
-    <section class="console">
-      <div class="console-header">
-        <span>REGISTRO DE ACTIVIDAD</span>
-        <span class="console-line"></span>
-      </div>
-      <div class="console-log" id="log"></div>
     </section>
-  </main>
-
-  <footer class="composer">
-    <button id="micBtn" class="mic-btn" hidden title="Activar escucha por voz">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z" />
-        <path d="M19 11a7 7 0 0 1-14 0" />
-        <line x1="12" y1="18" x2="12" y2="22" />
-        <line x1="8" y1="22" x2="16" y2="22" />
-      </svg>
-    </button>
-    <span class="composer-caret">›</span>
-    <input id="textInput" type="text" placeholder="Escribe un mensaje para JARVIS..." autocomplete="off" />
-    <button id="sendBtn" class="send-btn">ENVIAR</button>
-  </footer>
-
-  <aside class="settings-panel" id="settingsPanel">
-    <div class="settings-header">
-      <span>ESTADO DEL SISTEMA</span>
-      <button class="icon-btn" id="closeSettingsBtn">✕</button>
-    </div>
-    <div class="settings-body" id="settingsBody"></div>
-  </aside>
-  <div class="settings-backdrop" id="settingsBackdrop"></div>
+  </div>
 
   <div class="modal-backdrop" id="confirmBackdrop">
     <div class="modal" id="confirmModal">
-      <div class="modal-title">⚠ CONFIRMACIÓN REQUERIDA</div>
+      <div class="modal-title" id="confirmTitle">⚠ CONFIRMACIÓN REQUERIDA</div>
+      <div class="modal-risk-badge" id="confirmRiskBadge" hidden></div>
       <div class="modal-message" id="confirmMessage"></div>
+      <div class="modal-params" id="confirmParams" hidden></div>
       <div class="modal-actions">
         <button class="modal-btn deny" id="confirmDeny">NEGAR</button>
         <button class="modal-btn allow" id="confirmAllow">AUTORIZAR</button>
@@ -91,6 +189,18 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="autostartBackdrop">
+    <div class="modal autostart-modal">
+      <div class="modal-title">JARVIS</div>
+      <div class="modal-message">¿Querés que JARVIS se inicie automáticamente cuando enciendas Windows?</div>
+      <div class="modal-actions">
+        <button class="modal-btn deny" id="autostartNo">AHORA NO</button>
+        <button class="modal-btn allow" id="autostartYes">SÍ</button>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js"></script>
+  <script src="panels.js"></script>
 </body>
 </html>

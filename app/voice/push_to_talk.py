@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from typing import Callable
 
 import numpy as np
 import sounddevice as sd
@@ -59,14 +60,20 @@ class PushToTalkRecorder:
             key_pressed.wait()
             listener.join()
 
-    def record_while_held(self) -> np.ndarray:
+    def record_while_held(self, on_level: Callable[[float], None] | None = None) -> np.ndarray:
         """Graba desde el micrófono hasta que se suelta la tecla configurada.
-        Asume que ya está presionada (llamar después de `wait_for_key_press`)."""
+        Asume que ya está presionada (llamar después de `wait_for_key_press`).
+
+        `on_level`, si se pasa, se llama en cada frame de audio con el nivel
+        RMS (0..1 aprox.) — pensado para que una UI anime un waveform en
+        tiempo real mientras se graba (Fase 12 Definitiva)."""
         frames: list[np.ndarray] = []
         stop_recording = threading.Event()
 
         def on_audio(indata: np.ndarray, frame_count: int, time_info: object, status: object) -> None:
             frames.append(indata.copy())
+            if on_level is not None:
+                on_level(float(np.sqrt(np.mean(np.square(indata)))))
 
         def on_release(key: keyboard.Key | keyboard.KeyCode) -> bool | None:
             if key == self._hotkey:
