@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 
 
 class VisionProvider(ABC):
-    """Contrato de la visión de JARVIS. Implementado en Fase 10."""
+    """Contrato de la visión de JARVIS. Implementado en Fase 11."""
 
     @abstractmethod
     async def capture_screen(self) -> bytes:
