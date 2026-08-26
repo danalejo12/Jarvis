@@ -81,6 +81,29 @@ def _web_tools() -> tuple[Tool, ...]:
         return ()
 
 
+def _google_tools(credentials_path: Path, token_path: Path) -> tuple[Tool, ...]:
+    """Tools de Gmail/Calendar. Solo disponibles si las librerías de Google
+    están instaladas (`pip install -e ".[google]"`) — si no, tupla vacía,
+    mismo patrón que `_web_tools`. La autenticación en sí (que exige
+    `credentials.json` y, la primera vez, un navegador) NO corre acá: cada
+    tool la resuelve lazy en su primer `execute()` real, así que
+    registrarlas nunca bloquea el arranque ni requiere que el usuario ya
+    haya completado el consentimiento OAuth."""
+    try:
+        from app.tools.calendar import CreateEventTool, DeleteEventTool, ListEventsTool
+        from app.tools.gmail import ReadEmailTool, SearchEmailTool, SendEmailTool
+    except ImportError:
+        return ()
+    return (
+        SearchEmailTool(credentials_path, token_path),
+        ReadEmailTool(credentials_path, token_path),
+        SendEmailTool(credentials_path, token_path),
+        ListEventsTool(credentials_path, token_path),
+        CreateEventTool(credentials_path, token_path),
+        DeleteEventTool(credentials_path, token_path),
+    )
+
+
 def build_tool_registry(
     vault: ObsidianVault,
     include_blocked: bool = False,
@@ -88,6 +111,8 @@ def build_tool_registry(
     workspace_path: Path | None = None,
     event_bus: EventBus | None = None,
     knowledge: KnowledgeServices | None = None,
+    google_credentials_path: Path | None = None,
+    google_token_path: Path | None = None,
 ) -> dict[str, Tool]:
     """Construye el registro de tools que `JarvisCore` expone al LLM.
 
@@ -111,10 +136,23 @@ def build_tool_registry(
     default que ya usaba `file_policy`); sin `event_bus`, `git.commit_created`/
     `test.finished` simplemente no se publican (mismo patrón opcional que
     `ToolRouter(event_bus=None)`).
+
+    `google_credentials_path`/`google_token_path` (Gmail/Calendar) también
+    son opcionales, con el mismo default que `Settings` — las tools se
+    registran igual sin ellos configurados; recién fallan (con un mensaje
+    claro) si de verdad se usan sin `credentials.json` presente.
     """
     policy = file_policy or FileAccessPolicy((Path.cwd(), vault._vault_path))
     workspace = workspace_path or Path.cwd()
-    todas = _base_tools(policy, workspace, event_bus) + _memory_tools(vault) + _automation_tools(vault) + _web_tools()
+    google_creds = google_credentials_path or Path("credentials.json")
+    google_token = google_token_path or Path("data/google_token.json")
+    todas = (
+        _base_tools(policy, workspace, event_bus)
+        + _memory_tools(vault)
+        + _automation_tools(vault)
+        + _web_tools()
+        + _google_tools(google_creds, google_token)
+    )
 
     # Second Brain (Fase 2): las tools de conocimiento solo existen si la
     # capa está construida. `knowledge=None` deja el registro exactamente

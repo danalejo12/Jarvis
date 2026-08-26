@@ -168,6 +168,8 @@ tengas que invocarlas explícitamente — el LLM decide cuándo usarlas:
   ingerir documentos, consultar el grafo de conocimiento y citar fuentes
   (Second Brain — ver sección propia).
 - Buscar y traer contenido de la web (Web Research — ver sección propia).
+- Buscar, leer y enviar correos de Gmail; listar, crear y borrar eventos
+  de Google Calendar (opcional, ver sección "Gmail y Calendar").
 - Crear, listar y activar/desactivar automatizaciones.
 - Delegar una tarea a un agente especializado (`delegar_tarea`).
 - Capturar y analizar la pantalla actual (`analizar_pantalla`).
@@ -336,6 +338,57 @@ capturar y enviar la pantalla — se está mandando una imagen completa de tu
 escritorio a un proveedor de IA externo. Si el análisis detecta algo que
 parece un secreto (una clave, un token), no se te muestra, igual que
 `leer_archivo`.
+
+## Gmail y Calendar
+
+JARVIS puede buscar, leer y enviar correos de Gmail (`buscar_correo`,
+`leer_correo`, `enviar_correo`), y listar, crear y borrar eventos de
+Google Calendar (`listar_eventos`, `crear_evento`, `borrar_evento`) —
+opcional, requiere:
+
+```powershell
+pip install -e ".[google]"
+```
+
+y un OAuth client ID propio (Google no deja usar uno genérico compartido):
+
+1. [console.cloud.google.com](https://console.cloud.google.com/) → creá un
+   proyecto (o usá uno existente).
+2. "APIs & Services" → "Library" → habilitá **Gmail API** y **Google
+   Calendar API**.
+3. "APIs & Services" → "OAuth consent screen" → tipo **External**, agregá
+   tu propia cuenta de Google como *test user* (mientras la app no esté
+   publicada, solo los test users pueden autenticarse).
+4. "APIs & Services" → "Credentials" → "Create Credentials" → **OAuth
+   client ID** → tipo **Desktop app**.
+5. Descargá el JSON y guardalo como `credentials.json` en la raíz del
+   proyecto (ya está en `.gitignore` — nunca se commitea).
+
+La primera vez que JARVIS use una tool de Gmail o Calendar, se abre tu
+navegador para el consentimiento — una sola vez; el token queda cacheado
+en `data/google_token.json` (también gitignored) y se refresca solo
+después. Sin `credentials.json`, esas tools responden con estos mismos
+pasos en vez de fallar oscuro.
+
+`enviar_correo` y `borrar_evento` son de riesgo **ALTO** — un correo real
+enviado o un evento borrado no se puede deshacer con un `undo`, así que
+siempre piden confirmación explícita, sin excepción.
+
+## Telegram
+
+`python run_telegram.py` (proceso aparte, no la GUI) expone a JARVIS como
+un bot de Telegram: texto, notas de voz (se transcriben con Whisper
+local) y fotos (se analizan con el modelo de visión configurado).
+Requiere `TELEGRAM_BOT_TOKEN` en `.env` (lo da
+[@BotFather](https://t.me/BotFather)).
+
+`TELEGRAM_ALLOWED_USERS` (IDs de Telegram separados por coma, los da
+[@userinfobot](https://t.me/userinfobot)) restringe quién puede usar el
+bot — **vacío significa que cualquiera que le escriba puede usarlo**,
+incluidas tools de riesgo SAFE (leer archivos, git, memoria). Las tools
+de riesgo MEDIO/ALTO se deniegan automáticamente en este modo (no hay
+nadie en una consola para confirmarlas) en vez de colgarse esperando una
+respuesta que nunca llega.
 
 ## Offline
 

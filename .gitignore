@@ -6,6 +6,10 @@ __pycache__/
 
 # Configuración local con secretos
 .env
+# OAuth client ID de Google (Gmail/Calendar) y el token cacheado tras el
+# primer consentimiento — ver Settings.google_credentials_path/token_path.
+credentials.json
+google_token.json
 
 # Datos y logs generados en runtime
 data/

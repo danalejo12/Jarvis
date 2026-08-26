@@ -225,6 +225,8 @@ def _build_jarvis_core(
         workspace_path=settings.workspace_path,
         event_bus=event_bus,
         knowledge=knowledge,
+        google_credentials_path=settings.google_credentials_path,
+        google_token_path=settings.google_token_path,
     )
     permissions = build_permission_manager(settings, confirmation=confirmation)
     # delegar_tarea (Fase 9) no vive en build_tool_registry(): a diferencia
@@ -560,6 +562,8 @@ def main() -> None:
             include_blocked=settings.enable_blocked_tools,
             file_policy=file_policy,
             knowledge=build_knowledge_services(settings, vault),
+            google_credentials_path=settings.google_credentials_path,
+            google_token_path=settings.google_token_path,
         )
     ) + 2
 

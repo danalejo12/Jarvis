@@ -109,6 +109,16 @@ class Settings:
     # abierto sin haberlo pedido explícitamente.
     voice_auto_listen: bool = False
 
+    # Gmail + Google Calendar (opcional). `google_credentials_path` es el
+    # OAuth client ID ("Desktop app") que se descarga de Google Cloud
+    # Console — sin ese archivo, las tools de Gmail/Calendar informan
+    # exactamente qué falta en vez de fallar oscuro. `google_token_path` es
+    # donde se cachea el token después del primer consentimiento en
+    # navegador — vive junto a jarvis.db en `data/` (ya en .gitignore), así
+    # no hace falta una entrada nueva para no filtrarlo.
+    google_credentials_path: Path = Path("credentials.json")
+    google_token_path: Path = Path("data/google_token.json")
+
 
 def _resolve_path(raw: str) -> Path:
     path = Path(raw)
@@ -209,4 +219,6 @@ def load_settings(env_file: Path | None = None) -> Settings:
         memory_semantic_enabled=_parse_bool("MEMORY_SEMANTIC_ENABLED", False),
         active_project=os.getenv("ACTIVE_PROJECT", "").strip(),
         voice_auto_listen=_parse_bool("VOICE_AUTO_LISTEN", False),
+        google_credentials_path=_resolve_path(os.getenv("GOOGLE_OAUTH_CREDENTIALS_PATH", "credentials.json")),
+        google_token_path=_resolve_path(os.getenv("GOOGLE_OAUTH_TOKEN_PATH", "data/google_token.json")),
     )

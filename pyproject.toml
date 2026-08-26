@@ -50,6 +50,15 @@ web = [
     "httpx>=0.27.0",
     "duckduckgo-search>=7.0",
 ]
+# Gmail + Google Calendar. Opcionales: sin ellas, esas tools no se
+# registran (degradación graciosa, mismo patrón que `web`). Requiere
+# además un OAuth client ID de Google Cloud Console — ver README, sección
+# "Gmail y Calendar".
+google = [
+    "google-api-python-client>=2.100",
+    "google-auth-httplib2>=0.2",
+    "google-auth-oauthlib>=1.2",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
