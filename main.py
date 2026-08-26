@@ -36,6 +36,8 @@ from app.tools.vision import ScreenAnalysisTool
 from app.ui.provider_status import ALL_PROVIDER_IDS
 from app.vision.capture import ScreenCapture
 
+log = get_logger("main")
+
 BASE_SYSTEM_PROMPT = (
     "Eres JARVIS, un asistente de IA personal para Windows. Respondes de forma "
     "clara, concisa y directa. Tienes acceso a herramientas para abrir/cerrar "
