@@ -29,14 +29,33 @@ def main() -> None:
     from main import _build_jarvis_core
     from app.application.controller import ApplicationController
     from app.interfaces.telegram import TelegramInterface
+    from app.security.confirmation import AutoDenyConfirmationProvider
+    from app.voice.factory import create_stt_provider
 
-    core = _build_jarvis_core(settings, vault)
+    # AutoDenyConfirmationProvider — mismo motivo que _automation_core_factory
+    # en main.py: sin esto, cualquier tool MEDIUM/HIGH pedía confirmación por
+    # ConsoleConfirmationProvider (lee de stdin), que en este proceso sin
+    # consola atendida se colgaba hasta el timeout de 120s y recién ahí
+    # denegaba. Ahora deniega al instante, sin el cuelgue.
+    core = _build_jarvis_core(settings, vault, confirmation=AutoDenyConfirmationProvider())
     controller = ApplicationController(core)
+
+    try:
+        stt = create_stt_provider(settings)
+    except Exception:
+        log.warning("No se pudo cargar STT — las notas de voz de Telegram no se transcribirán.", exc_info=True)
+        stt = None
+
+    if not settings.telegram_allowed_users:
+        log.warning(
+            "TELEGRAM_ALLOWED_USERS está vacío: CUALQUIERA que le escriba a este bot "
+            "puede usarlo y ejecutar tools de riesgo SAFE (leer archivos, git, memoria, etc.)."
+        )
 
     telegram = TelegramInterface(
         token=settings.telegram_bot_token,
         controller=controller,
-        stt=None,
+        stt=stt,
         allowed_users=list(settings.telegram_allowed_users) if settings.telegram_allowed_users else None,
     )
 

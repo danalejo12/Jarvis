@@ -82,3 +82,23 @@ def test_recorder_is_publicly_accessible(patch_model):
     provider = WhisperSTTProvider(recorder=recorder)
 
     assert provider.recorder is recorder
+
+
+async def test_transcribe_file_decodes_and_transcribes_an_audio_file(patch_model, monkeypatch):
+    # Notas de voz de Telegram (TelegramInterface.handle_voice): un .ogg en
+    # disco, no audio ya capturado del micrófono — se decodifica con PyAV
+    # (faster_whisper.audio.decode_audio) en vez de pasar por el recorder.
+    decoded = np.array([0.1, 0.2], dtype=np.float32)
+    calls: list[str] = []
+
+    def fake_decode_audio(path: str, sampling_rate: int = 16000) -> np.ndarray:
+        calls.append(path)
+        return decoded
+
+    monkeypatch.setattr("faster_whisper.audio.decode_audio", fake_decode_audio)
+    provider = WhisperSTTProvider(recorder=_FakeRecorder(np.zeros(0, dtype=np.float32)))
+
+    text = await provider.transcribe_file("/tmp/nota_de_voz.ogg")
+
+    assert text == "hola mundo"
+    assert calls == ["/tmp/nota_de_voz.ogg"]
