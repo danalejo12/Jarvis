@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from app.tools.files import ListDirectoryTool, ReadFileTool, WriteFileTool
+from app.interfaces.tool import RiskLevel
+from app.security.file_policy import FileAccessPolicy
+from app.tools.files import (
+    CreateDirectoryTool,
+    DeleteDirectoryTool,
+    ListDirectoryTool,
+    MoveFileTool,
+    ReadFileTool,
+    WriteFileTool,
+)
 
 
 async def test_write_then_read_file_round_trip(tmp_path):
@@ -66,3 +75,121 @@ async def test_list_directory_reports_empty_folder(tmp_path):
 
     assert result.success is True
     assert result.output == "(carpeta vacía)"
+
+
+async def test_create_directory_creates_nested_folders(tmp_path):
+    ruta = tmp_path / "proyecto" / "src" / "app"
+
+    result = await CreateDirectoryTool().execute(ruta=str(ruta))
+
+    assert result.success is True
+    assert ruta.is_dir()
+
+
+async def test_create_directory_is_idempotent(tmp_path):
+    ruta = tmp_path / "existente"
+    ruta.mkdir()
+
+    result = await CreateDirectoryTool().execute(ruta=str(ruta))
+
+    assert result.success is True
+
+
+async def test_create_directory_rejects_existing_file(tmp_path):
+    ruta = tmp_path / "archivo.txt"
+    ruta.write_text("x", encoding="utf-8")
+
+    result = await CreateDirectoryTool().execute(ruta=str(ruta))
+
+    assert result.success is False
+
+
+async def test_delete_directory_requires_confirmar(tmp_path):
+    carpeta = tmp_path / "borrame"
+    carpeta.mkdir()
+
+    result = await DeleteDirectoryTool().execute(ruta=str(carpeta), confirmar=False)
+
+    assert result.success is False
+    assert "confirmar=true" in result.error
+    assert carpeta.exists()
+
+
+async def test_delete_directory_removes_folder_and_contents(tmp_path):
+    carpeta = tmp_path / "borrame"
+    (carpeta / "sub").mkdir(parents=True)
+    (carpeta / "archivo.txt").write_text("x", encoding="utf-8")
+
+    result = await DeleteDirectoryTool().execute(ruta=str(carpeta), confirmar=True)
+
+    assert result.success is True
+    assert not carpeta.exists()
+
+
+async def test_delete_directory_rejects_files(tmp_path):
+    archivo = tmp_path / "archivo.txt"
+    archivo.write_text("x", encoding="utf-8")
+
+    result = await DeleteDirectoryTool().execute(ruta=str(archivo), confirmar=True)
+
+    assert result.success is False
+
+
+async def test_delete_directory_refuses_to_remove_allowed_root(tmp_path):
+    policy = FileAccessPolicy((tmp_path,))
+
+    result = await DeleteDirectoryTool(policy).execute(ruta=str(tmp_path), confirmar=True)
+
+    assert result.success is False
+    assert tmp_path.exists()
+
+
+async def test_move_file_renames_within_same_folder(tmp_path):
+    origen = tmp_path / "viejo.txt"
+    origen.write_text("contenido", encoding="utf-8")
+
+    result = await MoveFileTool().execute(origen=str(origen), destino=str(tmp_path / "nuevo.txt"))
+
+    assert result.success is True
+    assert not origen.exists()
+    assert (tmp_path / "nuevo.txt").read_text(encoding="utf-8") == "contenido"
+
+
+async def test_move_file_into_existing_directory_keeps_name(tmp_path):
+    origen = tmp_path / "archivo.txt"
+    origen.write_text("x", encoding="utf-8")
+    destino_dir = tmp_path / "carpeta"
+    destino_dir.mkdir()
+
+    result = await MoveFileTool().execute(origen=str(origen), destino=str(destino_dir))
+
+    assert result.success is True
+    assert (destino_dir / "archivo.txt").exists()
+
+
+async def test_move_file_reports_missing_origin(tmp_path):
+    result = await MoveFileTool().execute(
+        origen=str(tmp_path / "no-existe.txt"), destino=str(tmp_path / "destino.txt")
+    )
+
+    assert result.success is False
+
+
+async def test_move_file_risk_is_high_when_destination_exists(tmp_path):
+    origen = tmp_path / "a.txt"
+    origen.write_text("a", encoding="utf-8")
+    destino = tmp_path / "b.txt"
+    destino.write_text("b", encoding="utf-8")
+
+    risk = MoveFileTool().risk_for({"origen": str(origen), "destino": str(destino)})
+
+    assert risk == RiskLevel.HIGH
+
+
+async def test_move_file_refuses_to_move_allowed_root(tmp_path):
+    policy = FileAccessPolicy((tmp_path,))
+
+    result = await MoveFileTool(policy).execute(origen=str(tmp_path), destino=str(tmp_path / "renombrada"))
+
+    assert result.success is False
+    assert tmp_path.exists()

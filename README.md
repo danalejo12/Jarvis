@@ -156,19 +156,29 @@ tengas que invocarlas explícitamente — el LLM decide cuándo usarlas:
 
 - Abrir/cerrar aplicaciones, listar procesos en ejecución.
 - Listar y controlar ventanas (enfocar, minimizar, maximizar, cerrar).
-- Leer, escribir y listar archivos y carpetas.
+- CRUD completo de archivos y carpetas: leer, crear/sobrescribir y borrar
+  archivos; crear, borrar y mover/renombrar carpetas (`leer_archivo`,
+  `escribir_archivo`, `borrar_archivo`, `crear_carpeta`, `borrar_carpeta`,
+  `mover_archivo`, `listar_carpeta`).
+- Git: estado, diff, log, ramas, add/commit, checkout (`git`).
+- Ejecutar tests reales y comandos de PowerShell (`ejecutar_tests`,
+  `ejecutar_comando` — este último BLOQUEADO por defecto, ver más abajo).
 - Consultar CPU, memoria, disco y batería.
-- Guardar, leer, listar y buscar notas en tu memoria (vault de Obsidian).
+- Guardar, leer, listar y buscar notas en tu memoria (vault de Obsidian);
+  ingerir documentos, consultar el grafo de conocimiento y citar fuentes
+  (Second Brain — ver sección propia).
+- Buscar y traer contenido de la web (Web Research — ver sección propia).
 - Crear, listar y activar/desactivar automatizaciones.
 - Delegar una tarea a un agente especializado (`delegar_tarea`).
 - Capturar y analizar la pantalla actual (`analizar_pantalla`).
 
-**No incluido todavía:** `DeleteFileTool` (borrar archivos), búsqueda
-semántica en la memoria (la búsqueda actual es por palabra clave), editar
-automatizaciones existentes desde la GUI, agentes que se registren en
-tiempo de ejecución (los cuatro disponibles son fijos), que el usuario
-adjunte sus propias imágenes desde la GUI (por ahora JARVIS solo mira tu
-pantalla, no recibe archivos).
+**No incluido todavía:** búsqueda semántica en la memoria sin activar
+`MEMORY_SEMANTIC_ENABLED`, editar automatizaciones existentes desde la
+GUI, agentes que se registren en tiempo de ejecución (los cuatro
+disponibles son fijos), que el usuario adjunte sus propias imágenes desde
+la GUI (por ahora JARVIS solo mira tu pantalla, no recibe archivos), una
+terminal interactiva en vivo en la GUI (el panel "Terminal" es un registro
+de comandos ya ejecutados, no una shell donde vos tipeás).
 
 ## Seguridad y confirmaciones
 

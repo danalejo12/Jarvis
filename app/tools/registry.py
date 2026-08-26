@@ -10,7 +10,15 @@ from app.security.file_policy import FileAccessPolicy
 from app.tools.apps import CloseAppTool, ListRunningAppsTool, OpenAppTool
 from app.tools.ask_user import AskUserTool
 from app.tools.automation import CreateAutomationTool, EditAutomationTool, ListAutomationsTool, ToggleAutomationTool
-from app.tools.files import DeleteFileTool, ListDirectoryTool, ReadFileTool, WriteFileTool
+from app.tools.files import (
+    CreateDirectoryTool,
+    DeleteDirectoryTool,
+    DeleteFileTool,
+    ListDirectoryTool,
+    MoveFileTool,
+    ReadFileTool,
+    WriteFileTool,
+)
 from app.tools.git import GitTool
 from app.tools.knowledge import build_knowledge_tools
 from app.tools.memory import ListNotesTool, ReadNoteTool, SaveNoteTool, SearchNotesTool
@@ -32,6 +40,9 @@ def _base_tools(file_policy: FileAccessPolicy, workspace_path: Path, event_bus: 
         ReadFileTool(file_policy),
         WriteFileTool(file_policy),
         DeleteFileTool(file_policy),
+        CreateDirectoryTool(file_policy),
+        DeleteDirectoryTool(file_policy),
+        MoveFileTool(file_policy),
         ListDirectoryTool(file_policy),
         SystemInfoTool(),
         RunCommandTool(),
