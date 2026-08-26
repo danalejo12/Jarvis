@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import threading
 import time
@@ -28,6 +29,20 @@ from app.core.config import Settings
 from app.core.logging_setup import get_logger
 from app.interfaces.stt_provider import SpeechToTextProvider
 from app.knowledge.galaxy import GalaxyBuilder
+
+#: Tipos de procedencia que corresponden a un archivo real del disco. Un nodo
+#: que salió de una conversación o de una inferencia no tiene nada que abrir.
+_OPENABLE_SOURCE_TYPES = frozenset({"document", "code", "vault_note"})
+
+#: Extensiones que la galaxia puede abrir. Es una allow-list, no una
+#: deny-list: `os.startfile` sobre un ejecutable lo corre, y enumerar lo
+#: peligroso siempre deja algo afuera.
+_OPENABLE_SUFFIXES = frozenset({
+    ".md", ".markdown", ".mdx", ".txt", ".text", ".log", ".rst",
+    ".json", ".jsonl", ".csv", ".tsv", ".pdf", ".docx", ".xlsx", ".xlsm",
+    ".py", ".js", ".ts", ".java", ".go", ".rs", ".c", ".cpp", ".cs",
+    ".rb", ".php", ".sql", ".html", ".css", ".yml", ".yaml", ".toml",
+})
 from app.interfaces.tts_provider import TextToSpeechProvider
 from app.knowledge.services import KnowledgeServices
 from app.memory.vault import ObsidianVault
@@ -35,7 +50,6 @@ from app.security.file_policy import FileAccessPolicy
 from app.ui.gui_confirmation import GuiConfirmationProvider
 from app.ui.hotkey import DEFAULT_COMBO, GlobalHotkeyListener
 from app.ui.tray import JarvisTray
-from app.voice.continuous_listener import ContinuousListener
 from app.voice.wake_word import is_greeting_only
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -54,6 +68,8 @@ _STATE_MAP = {
     JarvisState.SPEAKING: "speaking",
     JarvisState.ERROR: "error",
     JarvisState.OFFLINE: "offline",
+    JarvisState.WAKE_DETECTED: "listening",
+    JarvisState.INTERRUPTED: "listening",
 }
 
 _LEVEL_PUSH_INTERVAL_S = 0.05  # ~20fps — de sobra para una animación de waveform
@@ -215,7 +231,11 @@ class JarvisWindow:
         # sin capa de conocimiento el panel se muestra vacío y explica por
         # qué, en vez de que la ventana entera se niegue a arrancar.
         self._knowledge = knowledge
-        self._galaxy = GalaxyBuilder(knowledge.graph) if knowledge is not None else None
+        self._galaxy = (
+            GalaxyBuilder(knowledge.graph, embeddings=knowledge.embeddings)
+            if knowledge is not None
+            else None
+        )
         # Fase E (Desktop Access): "iniciar en segundo plano" — si está
         # activo, la ventana se queda oculta incluso después de cargar
         # (tray + servicios arrancan igual) hasta que el usuario la pide
@@ -649,6 +669,13 @@ class JarvisWindow:
         while True:
             if recorder is not None:
                 await asyncio.to_thread(recorder.wait_for_key_press)
+                # BARGE-IN (Fase 5): si el usuario apretó la tecla mientras
+                # JARVIS hablaba, interrumpir el TTS antes de grabar.
+                if self._controller.get_state().state == JarvisState.SPEAKING:
+                    log.info("VOZ (push-to-talk): barge-in detectado")
+                    await self._controller.barge_in()
+                    if self._tts is not None:
+                        await self._tts.stop()
                 await self._controller.start_listening()
                 async with self._mic_lock:
                     audio = await asyncio.to_thread(recorder.record_while_held, on_level=self._on_mic_level)
@@ -717,6 +744,14 @@ class JarvisWindow:
                 # pausa evita un bucle apretado reintentando sin parar.
                 await asyncio.sleep(0.1)
                 continue
+
+            # BARGE-IN (Fase 5): si el usuario habló mientras JARVIS estaba
+            # hablando, interrumpir el TTS antes de procesar lo que dijo.
+            if self._controller.get_state().state == JarvisState.SPEAKING:
+                log.info("VOZ (wake): barge-in detectado — interrumpiendo TTS")
+                await self._controller.barge_in()
+                if self._tts is not None:
+                    await self._tts.stop()
 
             self._controller.report_transcribing()
             transcript = (await self._stt.transcribe(audio)).strip()
@@ -1131,6 +1166,9 @@ class JarvisWindow:
                 entity_types=opciones.get("types") or None,
                 query=str(opciones.get("query", "") or ""),
                 focus_id=str(opciones.get("focusId", "") or ""),
+                project=str(opciones.get("project", "") or ""),
+                since=str(opciones.get("since", "") or ""),
+                until=str(opciones.get("until", "") or ""),
                 depth=int(opciones.get("depth", 2) or 2),
                 min_confidence=float(opciones.get("minConfidence", 0.0) or 0.0),
                 max_nodes=int(opciones.get("maxNodes", 300) or 300),
@@ -1159,6 +1197,97 @@ class JarvisWindow:
         if self._galaxy is None:
             return []
         return self._galaxy.search(str(query))
+
+    def get_similar_nodes(self, node_id: str) -> dict[str, Any]:
+        if self._galaxy is None:
+            return {"available": False, "reason": "La capa de conocimiento no está disponible.", "results": []}
+        return self._galaxy.similar_nodes(str(node_id))
+
+    def open_source_document(self, node_id: str) -> dict[str, Any]:
+        """Abre el archivo del que salió un nodo, con la aplicación por
+        defecto del sistema.
+
+        Tres controles, y ninguno es opcional:
+
+        1. **`FileAccessPolicy`** — la MISMA allow-list que usan las tools de
+           archivos y la ingestión. Un nodo cuya procedencia apunte fuera de
+           los directorios permitidos no se abre.
+        2. **Extensiones permitidas** — solo los formatos que la ingestión
+           sabe leer. `os.startfile` sobre un `.exe`, `.bat` o `.ps1` lo
+           EJECUTA: abrir "el documento de origen" nunca puede convertirse en
+           un vector de ejecución, por más que el nodo haya llegado ahí desde
+           una ingestión legítima.
+        3. **Procedencia de archivo** — un nodo cuya fuente es una
+           conversación o una inferencia no tiene archivo que abrir, y se
+           dice en vez de fallar de forma críptica.
+        """
+        if self._galaxy is None:
+            return {"ok": False, "error": "La capa de conocimiento no está disponible."}
+        if self._settings is None:
+            return {"ok": False, "error": "Sin configuración cargada no puedo resolver rutas."}
+
+        detalle = self._galaxy.node_detail(str(node_id))
+        if detalle is None:
+            return {"ok": False, "error": "Ese nodo ya no existe en el grafo."}
+
+        localizador = (detalle.get("sourceLocator") or "").strip()
+        if not localizador:
+            return {"ok": False, "error": "El nodo no tiene una fuente registrada."}
+
+        if detalle.get("sourceType") not in _OPENABLE_SOURCE_TYPES:
+            return {
+                "ok": False,
+                "error": (
+                    f"La fuente de este nodo es «{detalle.get('source')}», "
+                    "que no es un archivo del disco."
+                ),
+            }
+
+        policy = FileAccessPolicy(
+            (
+                self._settings.workspace_path,
+                self._settings.obsidian_vault_path,
+                *self._settings.documents_allowed_paths,
+            )
+        )
+        try:
+            ruta = policy.resolve(localizador)
+        except PermissionError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError as exc:
+            return {"ok": False, "error": f"Ruta inválida: {exc}"}
+
+        if not ruta.exists():
+            return {"ok": False, "error": f"El archivo ya no está en {ruta}."}
+        if ruta.suffix.lower() not in _OPENABLE_SUFFIXES:
+            return {
+                "ok": False,
+                "error": f"No abro archivos '{ruta.suffix}' desde la galaxia por seguridad.",
+            }
+
+        try:
+            self._open_with_system(ruta)
+        except OSError as exc:
+            log.warning("No se pudo abrir '%s': %s", ruta, exc)
+            return {"ok": False, "error": f"El sistema no pudo abrirlo: {exc}"}
+
+        log.info("[Galaxy] Documento abierto desde la galaxia: %s", ruta)
+        return {"ok": True, "path": str(ruta)}
+
+    @staticmethod
+    def _open_with_system(path: Path) -> None:
+        """Abre con la aplicación por defecto.
+
+        `os.startfile` solo existe en Windows, que es la plataforma objetivo;
+        el resto queda cubierto para que la GUI siga siendo ejecutable en
+        desarrollo sobre otro sistema."""
+        import subprocess
+
+        if hasattr(os, "startfile"):
+            os.startfile(str(path))  # type: ignore[attr-defined]  # noqa: S606 — solo Windows
+            return
+        comando = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([comando, str(path)])
 
     def _knowledge_has_content(self) -> bool:
         if self._knowledge is None:
@@ -1255,6 +1384,12 @@ class _Api:
 
     def search_galaxy(self, query: str) -> list[dict[str, Any]]:
         return self._window.search_galaxy(query)
+
+    def open_source_document(self, node_id: str) -> dict[str, Any]:
+        return self._window.open_source_document(node_id)
+
+    def get_similar_nodes(self, node_id: str) -> dict[str, Any]:
+        return self._window.get_similar_nodes(node_id)
 
     def start_task(self, description: str) -> dict[str, Any]:
         return self._window.start_task(description)

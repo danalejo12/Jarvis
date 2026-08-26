@@ -1651,3 +1651,78 @@ body.state-error {
   .galaxy-main { flex-direction: column; }
   .galaxy-inspector { flex: 0 0 auto; max-height: 250px; }
 }
+
+/* --- Knowledge Galaxy: selector de proyecto y timeline ------------------ */
+
+.galaxy-select {
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--panel-border);
+  background: rgba(6, 12, 20, 0.85);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  max-width: 190px;
+}
+
+.galaxy-select.hidden { display: none; }
+.galaxy-select:focus { outline: none; border-color: var(--accent); }
+
+.galaxy-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  background: rgba(8, 14, 24, 0.55);
+}
+
+.galaxy-timeline.hidden { display: none; }
+
+.galaxy-tl-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 42px;
+}
+
+/* Cada barra es un tramo del período: la altura es cuántos nodos se
+   actualizaron ahí, así se ve de un vistazo dónde se concentró el
+   conocimiento. */
+.galaxy-tl-bar {
+  flex: 1 1 auto;
+  min-width: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent-soft);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.galaxy-tl-bar:hover { background: var(--accent); }
+.galaxy-tl-bar.active { background: var(--accent-orange); }
+
+.galaxy-tl-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* Un parecido alto sin conexión es la señal interesante: se marca para que
+   salte a la vista. */
+.galaxy-unlinked {
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(255, 176, 46, 0.16);
+  color: var(--warn);
+  font-size: 10px;
+}
+
+.galaxy-similar .galaxy-relation-verb {
+  min-width: 34px;
+  color: var(--accent);
+}

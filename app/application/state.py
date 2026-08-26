@@ -9,6 +9,7 @@ from typing import Any
 class JarvisState(StrEnum):
     IDLE = "idle"; LISTENING = "listening"; THINKING = "thinking"; EXECUTING_TOOL = "executing_tool"
     VISION = "vision"; SPEAKING = "speaking"; ERROR = "error"; OFFLINE = "offline"
+    WAKE_DETECTED = "wake_detected"; INTERRUPTED = "interrupted"
 
 
 _ALLOWED = {
@@ -16,12 +17,12 @@ _ALLOWED = {
     # utterances que no son turnos de conversación (el saludo de la wake
     # word, un resultado de automatización) hablan sin pasar por
     # core.think() — ver ApplicationController.speak_only().
-    JarvisState.IDLE: {JarvisState.LISTENING, JarvisState.THINKING, JarvisState.SPEAKING, JarvisState.OFFLINE},
+    JarvisState.IDLE: {JarvisState.LISTENING, JarvisState.THINKING, JarvisState.SPEAKING, JarvisState.OFFLINE, JarvisState.WAKE_DETECTED},
     JarvisState.LISTENING: {JarvisState.THINKING, JarvisState.IDLE, JarvisState.ERROR},
     JarvisState.THINKING: {JarvisState.EXECUTING_TOOL, JarvisState.VISION, JarvisState.SPEAKING, JarvisState.IDLE, JarvisState.ERROR},
     JarvisState.EXECUTING_TOOL: {JarvisState.THINKING, JarvisState.IDLE, JarvisState.ERROR},
     JarvisState.VISION: {JarvisState.THINKING, JarvisState.IDLE, JarvisState.ERROR},
-    JarvisState.SPEAKING: {JarvisState.IDLE, JarvisState.ERROR},
+    JarvisState.SPEAKING: {JarvisState.IDLE, JarvisState.ERROR, JarvisState.INTERRUPTED, JarvisState.LISTENING},
     # ERROR se comporta como IDLE para cualquier acción nueva del usuario
     # (verificado en vivo): sin esto, un solo error en CUALQUIER turno
     # dejaba la máquina de estados atrapada — el siguiente mensaje/voz
@@ -33,6 +34,12 @@ _ALLOWED = {
         JarvisState.LISTENING, JarvisState.THINKING, JarvisState.SPEAKING,
     },
     JarvisState.OFFLINE: {JarvisState.IDLE},
+    # WAKE_DETECTED: transición temporal mientras se confirma la wake word.
+    # Va directo a LISTENING si se confirma, o de vuelta a IDLE si no.
+    JarvisState.WAKE_DETECTED: {JarvisState.LISTENING, JarvisState.IDLE, JarvisState.THINKING, JarvisState.SPEAKING},
+    # INTERRUPTED: el usuario interrumpió a JARVIS mientras hablaba (barge-in).
+    # El TTS se detuvo y se pasa a LISTENING para captar lo que dice.
+    JarvisState.INTERRUPTED: {JarvisState.LISTENING, JarvisState.THINKING, JarvisState.IDLE, JarvisState.ERROR},
 }
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -43,17 +44,36 @@ class EdgeTTSProvider(TextToSpeechProvider):
     def __init__(self, voice: str = DEFAULT_VOICE, rate: str = "+0%") -> None:
         self._voice = voice
         self._rate = rate
+        self._stop_event = threading.Event()
+        self._current_alias: str | None = None
+        self._lock = threading.Lock()
 
     async def speak(self, text: str, on_word: Callable[[str], None] | None = None) -> None:
         text = text.strip()
         if not text:
             return
+        self._stop_event.clear()
         ruta = Path(tempfile.gettempdir()) / f"jarvis_tts_{uuid.uuid4().hex}.mp3"
         try:
             boundaries = await self._synthesize(text, ruta)
             await asyncio.to_thread(self._play, ruta, boundaries, on_word)
         finally:
             ruta.unlink(missing_ok=True)
+
+    async def stop(self) -> None:
+        """Detiene la reproducción actual. Usa MCI `stop` + `close` para
+        cortar el audio inmediatamente, y senala el evento de stop para
+        que el loop de on_word también se detenga."""
+        self._stop_event.set()
+        with self._lock:
+            alias = self._current_alias
+        if alias:
+            try:
+                winmm = ctypes.windll.winmm
+                winmm.mciSendStringW(f"stop {alias}", None, 0, None)
+                winmm.mciSendStringW(f"close {alias}", None, 0, None)
+            except Exception:
+                pass
 
     async def _synthesize(self, text: str, ruta: Path) -> list[tuple[float, float, str]]:
         # boundary="WordBoundary" es obligatorio pasarlo explícito: el

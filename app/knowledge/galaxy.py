@@ -25,10 +25,13 @@ Dos propiedades que sostienen la honestidad de la visualización:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from app.core.logging_setup import get_logger
+from app.knowledge.embeddings import EmbeddingProvider
 from app.knowledge.schema import EntityType, KnowledgeNode, RelationType, Relationship
 from app.knowledge.store import KnowledgeStore
 
@@ -43,6 +46,11 @@ DEFAULT_MAX_NODES = 300
 #: que `DEFAULT_MAX_NODES` para que el recorte elija entre candidatos reales
 #: y no entre los primeros que devolvió SQLite.
 _CANDIDATE_POOL = 2000
+
+#: Divisiones del histograma temporal. 24 da una barra por hora en un día,
+#: o una por mes en dos años: suficiente resolución para ver dónde se
+#: concentró el conocimiento, sin convertir el control en ruido.
+_TIMELINE_BUCKETS = 24
 
 
 @dataclass(frozen=True)
@@ -107,6 +115,8 @@ class GalaxySnapshot:
     clusters: int = 0
     filters: dict[str, Any] = field(default_factory=dict)
     available_types: list[str] = field(default_factory=list)
+    available_projects: list[str] = field(default_factory=list)
+    timeline: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_empty(self) -> bool:
@@ -127,6 +137,8 @@ class GalaxySnapshot:
             },
             "filters": self.filters,
             "availableTypes": self.available_types,
+            "availableProjects": self.available_projects,
+            "timeline": self.timeline,
             "empty": self.is_empty,
         }
 
@@ -165,8 +177,9 @@ class _UnionFind:
 class GalaxyBuilder:
     """Arma snapshots del grafo para la vista."""
 
-    def __init__(self, store: KnowledgeStore) -> None:
+    def __init__(self, store: KnowledgeStore, embeddings: "EmbeddingProvider | None" = None) -> None:
         self._store = store
+        self._embeddings = embeddings
 
     # --- snapshot ------------------------------------------------------
 
@@ -176,25 +189,37 @@ class GalaxyBuilder:
         entity_types: list[str] | None = None,
         query: str = "",
         focus_id: str = "",
+        project: str = "",
+        since: str = "",
+        until: str = "",
         depth: int = 2,
         min_confidence: float = 0.0,
         max_nodes: int = DEFAULT_MAX_NODES,
     ) -> GalaxySnapshot:
         """Construye la vista del grafo.
 
-        Modos, en orden de precedencia:
+        Modos de selección, en orden de precedencia:
 
         - **Foco** (`focus_id`): solo la vecindad de un nodo hasta `depth`
           saltos. Es el "mostrame todo lo relacionado con X".
+        - **Proyecto** (`project`): el nodo del proyecto y su vecindad. La
+          diferencia con el foco es que acá el punto de partida se elige por
+          nombre, sin tener que encontrar el nodo primero en la galaxia.
         - **Búsqueda** (`query`): los nodos que coinciden y su vecindad
           inmediata — sin los vecinos, un resultado de búsqueda aparece como
           un punto suelto sin contexto.
-        - **Panorama**: todo el grafo, filtrado y recortado.
+        - **Panorama**: todo el grafo.
+
+        Los filtros (`entity_types`, `since`/`until`, `min_confidence`) se
+        aplican **después** del modo, sobre el conjunto que este eligió.
         """
         tipos = self._normalize_types(entity_types)
+        desde, hasta = self._parse_range(since, until)
 
         if focus_id:
             candidatos = self._focus_nodes(focus_id, depth)
+        elif project.strip():
+            candidatos = self._project_nodes(project, depth)
         elif query.strip():
             candidatos = self._query_nodes(query, depth=1)
         else:
@@ -208,6 +233,7 @@ class GalaxyBuilder:
             for n in candidatos
             if (not tipos or n.entity_type.value in tipos)
             and n.effective_confidence >= min_confidence
+            and self._within_range(n, desde, hasta)
         ]
 
         aristas = self._edges_between({n.node_id for n in filtrados})
@@ -257,11 +283,16 @@ class GalaxyBuilder:
                 "types": sorted(tipos),
                 "query": query.strip(),
                 "focusId": focus_id,
+                "project": project.strip(),
+                "since": desde.isoformat() if desde else "",
+                "until": hasta.isoformat() if hasta else "",
                 "depth": depth,
                 "minConfidence": min_confidence,
                 "maxNodes": max_nodes,
             },
             available_types=self.available_types(),
+            available_projects=self.available_projects(),
+            timeline=self.timeline(),
         )
 
     def available_types(self) -> list[str]:
@@ -273,6 +304,61 @@ class GalaxyBuilder:
             n.entity_type.value for n in self._store.list_nodes(limit=_CANDIDATE_POOL)
         }
         return [t.value for t in EntityType if t.value in presentes]
+
+    def available_projects(self) -> list[str]:
+        """Proyectos que existen como nodo en el grafo.
+
+        Se leen del grafo y no de `ProjectMemory` a propósito: el selector
+        tiene que ofrecer lo que la galaxia puede realmente mostrar. Un
+        proyecto registrado pero sin ningún nodo asociado aparecería en la
+        lista y no dibujaría nada."""
+        return sorted(
+            n.name for n in self._store.list_nodes(entity_type=EntityType.PROJECT, limit=200)
+        )
+
+    def timeline(self, buckets: int = _TIMELINE_BUCKETS) -> dict[str, Any]:
+        """Rango temporal real del grafo, con un histograma para el control.
+
+        Se calcula sobre **todo** el grafo y no sobre lo filtrado: si el eje
+        se recalculara con cada filtro, el control se movería bajo el cursor
+        del usuario mientras lo arrastra."""
+        nodos = self._store.list_nodes(limit=_CANDIDATE_POOL)
+        if not nodos:
+            return {"min": "", "max": "", "buckets": [], "span_days": 0}
+
+        fechas = sorted(n.updated_at for n in nodos)
+        inicio, fin = fechas[0], fechas[-1]
+        span = (fin - inicio).total_seconds()
+
+        if span <= 0:
+            # Todo el grafo se ingirió en el mismo instante (caso real y
+            # frecuente: una primera ingestión masiva). Un histograma de un
+            # solo punto es la verdad, no un caso degenerado a esconder.
+            return {
+                "min": inicio.isoformat(), "max": fin.isoformat(),
+                "buckets": [{"from": inicio.isoformat(), "to": fin.isoformat(), "count": len(nodos)}],
+                "span_days": 0,
+            }
+
+        ancho = span / buckets
+        conteos = [0] * buckets
+        for fecha in fechas:
+            indice = int((fecha - inicio).total_seconds() / ancho)
+            conteos[min(indice, buckets - 1)] += 1
+
+        return {
+            "min": inicio.isoformat(),
+            "max": fin.isoformat(),
+            "span_days": round(span / 86400, 2),
+            "buckets": [
+                {
+                    "from": (inicio + timedelta(seconds=ancho * i)).isoformat(),
+                    "to": (inicio + timedelta(seconds=ancho * (i + 1))).isoformat(),
+                    "count": conteos[i],
+                }
+                for i in range(buckets)
+            ],
+        }
 
     # --- detalle de nodo -----------------------------------------------
 
@@ -333,6 +419,88 @@ class GalaxyBuilder:
             "citation": nodo.cite(),
         }
 
+    # --- similitud semántica -------------------------------------------
+
+    def similar_nodes(self, node_id: str, limit: int = 6, min_score: float = 0.35) -> dict[str, Any]:
+        """Nodos semánticamente parecidos, por coseno entre sus vectores.
+
+        **Deliberadamente separado de los clusters.** Los clusters de la
+        galaxia son componentes conexas: dos nodos comparten color porque
+        existe un camino real entre ellos. La similitud es otra cosa —dos
+        nodos pueden hablar de lo mismo sin estar conectados— y mezclarlas en
+        la misma señal visual confundiría dos conceptos distintos. Por eso
+        esto vive en el inspector y no repinta el grafo.
+
+        El valor está justamente en lo que el grafo NO muestra: cada
+        resultado trae `connected`, y un parecido alto **sin** conexión es
+        una relación que probablemente falte registrar.
+
+        Nunca inventa: sin vectores devuelve `available: False` con el motivo.
+        """
+        nodo = self._store.get_node(node_id)
+        if nodo is None:
+            return {"available": False, "reason": "El nodo ya no existe.", "results": []}
+
+        if nodo.embedding is None:
+            disponible = self._embeddings is not None and self._embeddings.available
+            return {
+                "available": False,
+                "reason": (
+                    "Este nodo todavía no tiene vector. Se calculan al ingerir; "
+                    "reingerí el documento para incluirlo."
+                    if disponible
+                    else "La búsqueda semántica está deshabilitada (sin proveedor de embeddings)."
+                ),
+                "results": [],
+            }
+
+        candidatos = [n for n in self._store.nodes_with_embeddings() if n.node_id != node_id]
+        if not candidatos:
+            return {
+                "available": False,
+                "reason": "No hay otros nodos con vector para comparar.",
+                "results": [],
+            }
+
+        base = nodo.embedding
+        vecinos = {r.target_id if r.source_id == node_id else r.source_id
+                   for r in self._store.relations_for(node_id)}
+
+        puntuados: list[tuple[float, KnowledgeNode]] = []
+        for candidato in candidatos:
+            # Un vector de otra dimensión viene de otro modelo: compararlo
+            # daría un número sin sentido, no un parecido bajo.
+            if candidato.embedding is None or len(candidato.embedding) != len(base):
+                continue
+            score = self._cosine(base, candidato.embedding)
+            if score >= min_score:
+                puntuados.append((score, candidato))
+
+        puntuados.sort(key=lambda par: par[0], reverse=True)
+        return {
+            "available": True,
+            "reason": "",
+            "results": [
+                {
+                    "id": n.node_id,
+                    "label": n.name,
+                    "type": n.entity_type.value,
+                    "score": round(score, 3),
+                    "connected": n.node_id in vecinos,
+                }
+                for score, n in puntuados[:limit]
+            ],
+        }
+
+    @staticmethod
+    def _cosine(a: tuple[float, ...], b: tuple[float, ...]) -> float:
+        producto = sum(x * y for x, y in zip(a, b))
+        norma_a = math.sqrt(sum(x * x for x in a))
+        norma_b = math.sqrt(sum(y * y for y in b))
+        if norma_a == 0.0 or norma_b == 0.0:
+            return 0.0
+        return producto / (norma_a * norma_b)
+
     # --- búsqueda ------------------------------------------------------
 
     def search(self, query: str, limit: int = 12) -> list[dict[str, Any]]:
@@ -379,6 +547,53 @@ class GalaxyBuilder:
             return set()
         validos = {t.value for t in EntityType}
         return {t for t in entity_types if t in validos}
+
+    @staticmethod
+    def _parse_range(since: str, until: str) -> tuple[datetime | None, datetime | None]:
+        """Interpreta el rango temporal.
+
+        Una fecha ilegible se ignora en vez de romper la vista: el control
+        puede mandar un valor a medio escribir mientras el usuario tipea, y
+        eso no debería vaciar la galaxia."""
+        def _uno(valor: str) -> datetime | None:
+            texto = (valor or "").strip()
+            if not texto:
+                return None
+            try:
+                fecha = datetime.fromisoformat(texto)
+            except ValueError:
+                log.debug("[Galaxy] Fecha ignorada por ilegible: %r", texto)
+                return None
+            # Las fechas del grafo son conscientes de zona; comparar una
+            # naive con una aware lanza TypeError.
+            return fecha if fecha.tzinfo else fecha.replace(tzinfo=timezone.utc)
+
+        desde, hasta = _uno(since), _uno(until)
+        if desde and hasta and desde > hasta:
+            # Rango invertido: se corrige en vez de devolver vacío, que se
+            # vería idéntico a "no hay nada en ese período".
+            desde, hasta = hasta, desde
+        return desde, hasta
+
+    @staticmethod
+    def _within_range(node: KnowledgeNode, desde: datetime | None, hasta: datetime | None) -> bool:
+        if desde is not None and node.updated_at < desde:
+            return False
+        if hasta is not None and node.updated_at > hasta:
+            return False
+        return True
+
+    def _project_nodes(self, project: str, depth: int) -> list[KnowledgeNode]:
+        """El nodo del proyecto y su vecindad.
+
+        Vacío si el proyecto no existe como nodo — nunca "lo más parecido",
+        que dibujaría un grafo de otro proyecto sin avisar."""
+        nodos = self._store.find_by_key(EntityType.PROJECT, project.strip())
+        if not nodos:
+            return []
+        centro = nodos[0]
+        vecinos = self._store.neighbors(centro.node_id, depth=max(1, min(depth, 3)))
+        return [centro, *vecinos]
 
     def _focus_nodes(self, focus_id: str, depth: int) -> list[KnowledgeNode]:
         centro = self._store.get_node(focus_id)

@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from app.ai.providers.anthropic_provider import AnthropicProvider
-from app.ai.providers.google_provider import GoogleProvider
-from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
 from app.core.config import Settings
 from app.interfaces.llm_provider import LLMProvider
 
@@ -74,14 +71,17 @@ def _build_provider(
     provider_id: str, api_key: str, model: str, settings: Settings, system_prompt: str | None
 ) -> LLMProvider:
     if provider_id == "google":
+        from app.ai.providers.google_provider import GoogleProvider
         return GoogleProvider(api_key=api_key, model=model, system_prompt=system_prompt)
 
     if provider_id == "groq":
+        from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
         return OpenAICompatibleProvider(
             api_key=api_key, model=model, base_url=GROQ_BASE_URL, system_prompt=system_prompt
         )
 
     if provider_id == "openrouter":
+        from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
         return OpenAICompatibleProvider(
             api_key=api_key,
             model=model,
@@ -91,6 +91,7 @@ def _build_provider(
         )
 
     if provider_id == "anthropic":
+        from app.ai.providers.anthropic_provider import AnthropicProvider
         return AnthropicProvider(api_key=api_key, model=model, system_prompt=system_prompt)
 
     if provider_id == "openai":
@@ -100,6 +101,7 @@ def _build_provider(
         # esos son "compatibles". base_url explícito (en vez de dejar el
         # default None del SDK) por consistencia con el resto de las ramas
         # de esta función, todas explícitas.
+        from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
         return OpenAICompatibleProvider(
             api_key=api_key, model=model, base_url=OPENAI_BASE_URL, system_prompt=system_prompt
         )
@@ -108,6 +110,7 @@ def _build_provider(
         # La API de NVIDIA NIM es OpenAI-compatible (ver
         # docs/NVIDIA_EVALUATION.md) — mismo código que Groq/OpenRouter,
         # solo cambia base_url y modelo.
+        from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
         return OpenAICompatibleProvider(
             api_key=api_key, model=model, base_url=settings.nvidia_base_url, system_prompt=system_prompt
         )
@@ -117,6 +120,7 @@ def _build_provider(
         # localhost (ver docs/ROADMAP.md, Fase 12) — mismo código otra vez,
         # solo cambia base_url. 100% local: sin esta key ni este proveedor
         # nunca sale una request a internet.
+        from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
         return OpenAICompatibleProvider(
             api_key=api_key, model=model, base_url=settings.ollama_base_url, system_prompt=system_prompt
         )

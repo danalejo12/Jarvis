@@ -107,7 +107,8 @@ def test_plain_assertion_failure_is_low_confidence():
 
 async def test_real_pytest_failure_is_analyzed_from_real_tool_output(tmp_path):
     (tmp_path / "test_dep.py").write_text(
-        "import jwt\ndef test_x():\n    assert True\n", encoding="utf-8"
+        "import _modulo_que_no_existe_para_test_12345\ndef test_x():\n    assert True\n",
+        encoding="utf-8",
     )
     policy = FileAccessPolicy((tmp_path,))
     tool = TestRunnerTool(policy, tmp_path)

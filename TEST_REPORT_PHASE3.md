@@ -18,9 +18,10 @@
 | Línea base original | 629 | 15 | — |
 | Phase 1 | 749 | 15 | +120 |
 | Phase 2 | 981 | 15 | +232 |
-| **Phase 3** | **1058** | **15** | **+77** |
+| Phase 3 (galaxia) | 1058 | 15 | +77 |
+| **Phase 3 (cierre §8)** | **1111** | **15** | **+53** |
 
-**Acumulado: +429 tests. Regresiones: 0.** Los 15 fallos son, uno por uno, los
+**Acumulado: +482 tests. Regresiones: 0.** Los 15 fallos son, uno por uno, los
 mismos de la línea base.
 
 ---
@@ -31,6 +32,27 @@ mismos de la línea base.
 |---|---:|---|
 | `test_galaxy.py` | 38 | Union-find, clusters como componentes conexas, filtros, truncado declarado, modo foco, búsqueda priorizada por nombre, detalle de nodo |
 | `test_galaxy_ui_wiring.py` | 39 | Que el puente JS↔Python no esté roto, que el panel exista, que no haya dependencias externas, ciclo de vida, propiedades del render 3D |
+
+### Cierre de la sección 8 (+53)
+
+| Archivo | Tests | Qué verifica |
+|---|---:|---|
+| `test_galaxy.py` | +29 | Timeline (span real, tramo único, eje estable), filtro temporal (rango invertido, fecha ilegible, fecha sin zona), filtro por proyecto, similitud semántica |
+| `test_galaxy_ui_wiring.py` | +24 | Controles nuevos en el HTML, allow-list de extensiones sin ejecutables, sincronía Python↔JS de las fuentes abribles, manejo de respuestas fuera de orden |
+
+Tres de esos tests cubren fallos que se ven poco pero duelen:
+
+- **`test_una_fecha_sin_zona_no_explota`** — comparar una `datetime` naive con
+  una aware lanza `TypeError`. El control de tiempo del navegador manda ISO sin
+  zona con facilidad.
+- **`test_ninguna_extension_ejecutable_esta_permitida`** — parametrizado sobre
+  `.exe`, `.bat`, `.cmd`, `.ps1`, `.msi`, `.scr`, `.vbs`. `os.startfile` sobre
+  un ejecutable lo **corre**: "abrir el documento de origen" no puede
+  convertirse en un vector de ejecución.
+- **`test_las_fuentes_abribles_coinciden_entre_python_y_js`** — la lista de
+  tipos de fuente que se pueden abrir está en dos archivos. Si se
+  desincronizan, el botón aparece donde siempre va a fallar, o falta donde
+  funcionaría.
 
 ### Por qué existe `test_galaxy_ui_wiring.py`
 

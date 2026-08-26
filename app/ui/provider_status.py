@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import urllib.request
 
-from app.ai.providers.factory import build_all_configured_providers
 from app.ai.routing.health import HealthStatus
 from app.ai.routing.router import ModelRouter
 from app.core.config import Settings
@@ -43,6 +42,7 @@ def build_provider_status(settings: Settings, router: ModelRouter | None) -> lis
     único probe explícitamente aprobado: un GET local a Ollama, y solo
     cuando su estado en el router sigue siendo UNKNOWN (nunca se lo llamó
     todavía). Nunca toca ni expone ninguna API key."""
+    from app.ai.providers.factory import build_all_configured_providers
     configurados = build_all_configured_providers(settings)
     reporte = router.status_report() if router is not None else {}
 

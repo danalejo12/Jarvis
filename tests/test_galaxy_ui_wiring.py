@@ -201,3 +201,82 @@ class TestRenderTresDimensiones:
         """Si cada apertura reordenara todo, el usuario perdería el mapa
         mental de la vez anterior."""
         assert "mulberry32" in galaxy_js
+
+
+# ======================================================================
+# Cierre de Phase 3
+# ======================================================================
+
+
+class TestControlesNuevos:
+    @pytest.mark.parametrize(
+        "elemento",
+        ["galaxyProjects", "galaxyTimeline", "galaxyTimelineBars",
+         "galaxyTimelineRange", "galaxyTimelineClear"],
+    )
+    def test_los_controles_existen_en_el_html(self, index_html, elemento):
+        assert f'id="{elemento}"' in index_html
+
+    @pytest.mark.parametrize("metodo", ["get_similar_nodes", "open_source_document"])
+    def test_la_api_expone_las_acciones_nuevas(self, api_methods, metodo):
+        assert metodo in api_methods
+
+    def test_el_js_manda_los_filtros_nuevos(self, galaxy_js):
+        for filtro in ("project:", "since:", "until:"):
+            assert filtro in galaxy_js
+
+    def test_el_selector_de_proyecto_se_esconde_si_no_hay_proyectos(self, galaxy_js):
+        """Un control con una sola opción vacía es ruido que el usuario
+        prueba y no hace nada."""
+        assert "availableProjects.length === 0" in galaxy_js
+
+
+class TestAperturaDeDocumentos:
+    def test_la_apertura_pasa_por_la_allow_list(self, window_src):
+        """Indexar y abrir son la misma clase de acceso: la política de
+        archivos aplica igual."""
+        bloque = window_src[window_src.index("def open_source_document"):]
+        assert "FileAccessPolicy(" in bloque[:3000]
+
+    def test_hay_una_allow_list_de_extensiones(self, window_src):
+        """`os.startfile` sobre un ejecutable lo CORRE: enumerar lo peligroso
+        siempre deja algo afuera."""
+        assert "_OPENABLE_SUFFIXES" in window_src
+        assert "_OPENABLE_SUFFIXES = frozenset" in window_src
+
+    @pytest.mark.parametrize("peligrosa", [".exe", ".bat", ".cmd", ".ps1", ".msi", ".scr", ".vbs"])
+    def test_ninguna_extension_ejecutable_esta_permitida(self, window_src, peligrosa):
+        inicio = window_src.index("_OPENABLE_SUFFIXES = frozenset")
+        bloque = window_src[inicio: window_src.index("})", inicio)]
+        assert f'"{peligrosa}"' not in bloque
+
+    def test_solo_se_abren_fuentes_que_son_archivos(self, window_src):
+        """Un nodo que salió de una conversación no tiene archivo que abrir."""
+        assert "_OPENABLE_SOURCE_TYPES" in window_src
+
+    def test_las_fuentes_abribles_coinciden_entre_python_y_js(self, window_src, galaxy_js):
+        """Si se desincronizan, el botón aparece donde siempre va a fallar o
+        falta donde funcionaría."""
+        inicio = window_src.index("_OPENABLE_SOURCE_TYPES = frozenset")
+        py = set(re.findall(r'"(\w+)"', window_src[inicio: window_src.index("})", inicio)]))
+        inicio_js = galaxy_js.index("OPENABLE_SOURCES = new Set")
+        js = set(re.findall(r'"(\w+)"', galaxy_js[inicio_js: galaxy_js.index("]);", inicio_js)]))
+        assert py == js, f"Python tiene {sorted(py)} y el JS {sorted(js)}"
+
+
+class TestSimilitudEnLaInterfaz:
+    def test_el_inspector_pide_los_similares(self, galaxy_js):
+        assert 'call("get_similar_nodes"' in galaxy_js
+
+    def test_muestra_el_motivo_cuando_no_esta_disponible(self, galaxy_js):
+        """'No hay' y 'no puedo calcularlo' son cosas distintas."""
+        assert "datos?.reason" in galaxy_js
+
+    def test_marca_lo_parecido_pero_no_conectado(self, galaxy_js):
+        assert "galaxy-unlinked" in galaxy_js
+        assert "r.connected" in galaxy_js
+
+    def test_descarta_respuestas_de_un_nodo_ya_deseleccionado(self, galaxy_js):
+        """Sin este chequeo, la respuesta vieja pisa el inspector del nodo
+        nuevo."""
+        assert "contenedor.dataset.for !== nodeId" in galaxy_js

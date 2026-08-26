@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import threading
 from typing import Any, Callable
 
 from app.application.controller import ApplicationController
@@ -34,8 +35,6 @@ from app.tools.registry import build_tool_registry
 from app.tools.vision import ScreenAnalysisTool
 from app.ui.provider_status import ALL_PROVIDER_IDS
 from app.vision.capture import ScreenCapture
-from app.voice.continuous_listener import ContinuousListener
-from app.voice.factory import create_stt_provider, create_tts_provider
 
 BASE_SYSTEM_PROMPT = (
     "Eres JARVIS, un asistente de IA personal para Windows. Respondes de forma "
@@ -82,7 +81,8 @@ BASE_SYSTEM_PROMPT = (
 
 
 def _build_system_prompt(
-    vault: ObsidianVault, project_memory: "ProjectMemory | None" = None, active_project: str = ""
+    vault: ObsidianVault, project_memory: "ProjectMemory | None" = None, active_project: str = "",
+    personality_prompt: str = "",
 ) -> str:
     """System prompt con la memoria que JARVIS ya tiene.
 
@@ -93,8 +93,14 @@ def _build_system_prompt(
     nada, el prompt es byte por byte el mismo de antes: un encabezado con
     secciones vacías gasta tokens y le sugiere al modelo que hay
     información donde no la hay.
+
+    Fase 6 (Personality): si `personality_prompt` no está vacío, se agrega
+    como bloque de instrucciones de estilo al inicio del prompt.
     """
     bloques = [BASE_SYSTEM_PROMPT]
+
+    if personality_prompt:
+        bloques.append(personality_prompt)
 
     contexto = vault.load_user_context()
     if contexto:
@@ -162,7 +168,8 @@ async def _run_with_automation_engine(engine: AutomationEngine, main_coro: Any) 
 
 
 def _build_model_router(
-    settings: Settings, vault: ObsidianVault, project_memory: "ProjectMemory | None" = None
+    settings: Settings, vault: ObsidianVault, project_memory: "ProjectMemory | None" = None,
+    personality_prompt: str = "",
 ) -> ModelRouter:
     """Arma el `ModelRouter` (Fase 10): un `LLMProvider` más desde el punto
     de vista de `JarvisCore` (Dependency Inversion, ARCHITECTURE.md sección
@@ -171,7 +178,7 @@ def _build_model_router(
     registrada y la salud reciente de cada uno."""
     providers = build_all_configured_providers(
         settings,
-        system_prompt=_build_system_prompt(vault, project_memory, settings.active_project),
+        system_prompt=_build_system_prompt(vault, project_memory, settings.active_project, personality_prompt),
     )
     return ModelRouter(providers, primary=settings.llm_provider, cost_mode=settings.ai_cost_mode)
 
@@ -186,6 +193,7 @@ def _build_jarvis_core(
     gui_status: Callable[[], bool] | None = None,
     current_task: Callable[[], dict[str, Any] | None] | None = None,
     knowledge: "KnowledgeServices | None" = None,
+    personality_prompt: str = "",
 ) -> JarvisCore:
     # Second Brain (Fases 1 y 2): una sola construcción de la capa de
     # conocimiento por core — grafo, vectores, ingestión, RAG y memoria de
@@ -199,7 +207,7 @@ def _build_jarvis_core(
     # hay UNA sola instancia por sesión, no dos que compiten por la misma
     # base.
     knowledge = knowledge or build_knowledge_services(settings, vault, event_bus=event_bus)
-    provider = _build_model_router(settings, vault, knowledge.projects)
+    provider = _build_model_router(settings, vault, knowledge.projects, personality_prompt)
     context = ConversationContext(settings.database_path)
     file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
     # Fase F: GitTool/TestRunnerTool operan por defecto sobre el workspace
@@ -384,8 +392,8 @@ def _run_gui(
     bus = EventBus()
 
     confirmation = GuiConfirmationProvider()
-    stt = create_stt_provider(settings)
-    tts = create_tts_provider(settings)
+    stt = None
+    tts = None
     # estado_jarvis (Sprint de Reliability): `window` todavía no existe acá
     # (necesita `core`, que se construye ahora mismo) — este holder mutable
     # deja que los callables lazy que le pasamos a `_build_jarvis_core`
@@ -395,13 +403,16 @@ def _run_gui(
     # Fase 3 (Knowledge Galaxy): una sola capa de conocimiento compartida
     # entre el core (tools de memoria) y la ventana (panel de la galaxia).
     knowledge = build_knowledge_services(settings, vault, event_bus=bus)
+    # Fase 6 (Personality): motor de personalidad con dials persistentes.
+    from app.personality.engine import PersonalityEngine
+    personality = PersonalityEngine(vault._vault_path)
     core = _build_jarvis_core(
         settings, vault, confirmation=confirmation, event_bus=bus, knowledge=knowledge,
         voice_status=lambda: stt is not None and tts is not None,
         gui_status=lambda: gui_holder["window"] is not None,
         current_task=lambda: gui_holder["window"].get_current_task() if gui_holder["window"] is not None else None,
+        personality_prompt=personality.personality_prompt(),
     )
-    continuous_listener = ContinuousListener()
     summary = _build_settings_summary(settings, tool_count)
     engine = build_automation_engine(settings, vault, _automation_core_factory(settings, vault))
 
@@ -441,7 +452,6 @@ def _run_gui(
         settings_summary=summary,
         debug=settings.debug,
         automation_engine=engine,
-        continuous_listener=continuous_listener,
         wake_word=settings.wake_word,
         settings=settings,
         vault=vault,
@@ -452,6 +462,28 @@ def _run_gui(
         knowledge=knowledge,
     )
     gui_holder["window"] = window
+
+    # Cargar proveedores de voz en background para no bloquear la GUI.
+    # El usuario ve la ventana inmediatamente; la voz queda disponible
+    # unos segundos después (~10s por WhisperModel).
+    def _init_voice_providers():
+        nonlocal stt, tts
+        try:
+            from app.voice.continuous_listener import ContinuousListener
+            from app.voice.factory import create_stt_provider, create_tts_provider
+            continuous_listener = ContinuousListener()
+            stt = create_stt_provider(settings)
+            tts = create_tts_provider(settings)
+            window._stt = stt
+            window._tts = tts
+            window._continuous_listener = continuous_listener
+            controller._speak = tts.speak if tts is not None else None
+            log.info("Proveedores de voz cargados correctamente")
+        except Exception as e:
+            log.warning("No se pudieron cargar proveedores de voz: %s", e)
+
+    threading.Thread(target=_init_voice_providers, daemon=True).start()
+
     try:
         window.run()
     finally:
@@ -577,6 +609,7 @@ def main() -> None:
 
     if voice_mode:
         log.info("Iniciando modo voz (push-to-talk: '%s')", settings.push_to_talk_key)
+        from app.voice.factory import create_stt_provider, create_tts_provider
         stt = create_stt_provider(settings)
         tts = create_tts_provider(settings)
         engine.on_result = _speaking_automation_result(tts)

@@ -313,3 +313,249 @@ class TestDetalleDeNodo:
         )
         detalle = builder.node_detail(grafo["jarvis"].node_id)
         assert all(e["label"] for e in detalle["outgoing"])
+
+
+# ======================================================================
+# Cierre de Phase 3: timeline, proyecto, similitud semántica
+# ======================================================================
+
+
+class TestTimeline:
+    def test_grafo_vacio_no_inventa_rango(self, builder):
+        tl = builder.timeline()
+        assert tl["min"] == "" and tl["buckets"] == []
+
+    def test_reporta_el_span_real(self, store, builder):
+        from datetime import datetime, timedelta, timezone
+
+        ahora = datetime.now(timezone.utc)
+        for dias in (0, 10, 20):
+            store.upsert_node(
+                KnowledgeNode(
+                    name=f"N{dias}", entity_type=EntityType.CONCEPT, provenance=_prov(),
+                    created_at=ahora - timedelta(days=dias), updated_at=ahora - timedelta(days=dias),
+                )
+            )
+        assert builder.timeline()["span_days"] == pytest.approx(20, abs=0.1)
+
+    def test_todo_ingerido_a_la_vez_da_un_solo_tramo(self, store, builder):
+        """Caso real y frecuente (una primera ingestión masiva): un
+        histograma de un solo punto es la verdad, no un caso degenerado."""
+        from datetime import datetime, timezone
+
+        instante = datetime.now(timezone.utc)
+        for i in range(3):
+            store.upsert_node(
+                KnowledgeNode(
+                    name=f"N{i}", entity_type=EntityType.CONCEPT, provenance=_prov(),
+                    created_at=instante, updated_at=instante,
+                )
+            )
+        tl = builder.timeline()
+        assert len(tl["buckets"]) == 1
+        assert tl["buckets"][0]["count"] == 3
+
+    def test_los_conteos_suman_todos_los_nodos(self, store, builder):
+        from datetime import datetime, timedelta, timezone
+
+        ahora = datetime.now(timezone.utc)
+        for i in range(12):
+            store.upsert_node(
+                KnowledgeNode(
+                    name=f"N{i}", entity_type=EntityType.CONCEPT, provenance=_prov(),
+                    created_at=ahora - timedelta(days=i), updated_at=ahora - timedelta(days=i),
+                )
+            )
+        assert sum(b["count"] for b in builder.timeline()["buckets"]) == 12
+
+    def test_el_eje_no_se_mueve_con_los_filtros(self, store, builder, grafo):
+        """Si el eje se recalculara con cada filtro, el control se movería
+        bajo el cursor mientras el usuario lo arrastra."""
+        completo = builder.build().timeline
+        filtrado = builder.build(entity_types=["project"]).timeline
+        assert completo["min"] == filtrado["min"] and completo["max"] == filtrado["max"]
+
+
+class TestFiltroTemporal:
+    @pytest.fixture
+    def fechado(self, store):
+        from datetime import datetime, timedelta, timezone
+
+        ahora = datetime.now(timezone.utc)
+        for nombre, dias in (("Viejo", 30), ("Medio", 15), ("Nuevo", 1)):
+            store.upsert_node(
+                KnowledgeNode(
+                    name=nombre, entity_type=EntityType.CONCEPT, provenance=_prov(),
+                    created_at=ahora - timedelta(days=dias), updated_at=ahora - timedelta(days=dias),
+                )
+            )
+        return ahora
+
+    def test_since_deja_solo_lo_reciente(self, builder, fechado):
+        from datetime import timedelta
+
+        corte = (fechado - timedelta(days=10)).isoformat()
+        assert {n.label for n in builder.build(since=corte).nodes} == {"Nuevo"}
+
+    def test_until_deja_solo_lo_anterior(self, builder, fechado):
+        from datetime import timedelta
+
+        corte = (fechado - timedelta(days=10)).isoformat()
+        assert {n.label for n in builder.build(until=corte).nodes} == {"Viejo", "Medio"}
+
+    def test_un_rango_invertido_se_corrige(self, builder, fechado):
+        """Devolver vacío se vería idéntico a 'no hay nada en ese período'."""
+        from datetime import timedelta
+
+        desde = (fechado - timedelta(days=10)).isoformat()
+        assert {n.label for n in builder.build(since=fechado.isoformat(), until=desde).nodes} == {"Nuevo"}
+
+    def test_una_fecha_ilegible_se_ignora(self, builder, fechado):
+        """El control puede mandar un valor a medio escribir mientras el
+        usuario tipea: eso no debería vaciar la galaxia."""
+        assert len(builder.build(since="no-soy-una-fecha").nodes) == 3
+
+    def test_una_fecha_sin_zona_no_explota(self, builder, fechado):
+        """Comparar una datetime naive con una aware lanza TypeError."""
+        from datetime import timedelta
+
+        naive = (fechado - timedelta(days=10)).replace(tzinfo=None).isoformat()
+        assert {n.label for n in builder.build(since=naive).nodes} == {"Nuevo"}
+
+    def test_el_rango_aplicado_vuelve_en_el_payload(self, builder, fechado):
+        from datetime import timedelta
+
+        corte = (fechado - timedelta(days=10)).isoformat()
+        assert builder.build(since=corte).filters["since"]
+
+
+class TestFiltroPorProyecto:
+    def test_muestra_el_proyecto_y_su_vecindad(self, builder, grafo):
+        assert {n.label for n in builder.build(project="InterSoft").nodes} == {"InterSoft", "Django"}
+
+    def test_no_mezcla_proyectos(self, builder, grafo):
+        assert "JARVIS" not in {n.label for n in builder.build(project="InterSoft").nodes}
+
+    def test_un_proyecto_inexistente_devuelve_vacio(self, builder, grafo):
+        """Nunca 'lo más parecido': dibujaría el grafo de otro proyecto sin
+        avisar."""
+        assert builder.build(project="Fantasma").is_empty
+
+    def test_ignora_mayusculas_y_espacios(self, builder, grafo):
+        assert not builder.build(project="  intersoft ").is_empty
+
+    def test_se_combina_con_el_filtro_de_tipo(self, builder, grafo):
+        etiquetas = {n.label for n in builder.build(project="InterSoft", entity_types=["technology"]).nodes}
+        assert etiquetas == {"Django"}
+
+    def test_solo_ofrece_proyectos_que_existen_como_nodo(self, builder, grafo):
+        """Un proyecto registrado pero sin nodo aparecería en el selector y
+        no dibujaría nada."""
+        assert builder.available_projects() == ["InterSoft", "JARVIS"]
+
+    def test_el_foco_tiene_precedencia_sobre_el_proyecto(self, builder, grafo):
+        snapshot = builder.build(focus_id=grafo["jarvis"].node_id, project="InterSoft", depth=1)
+        assert "JARVIS" in {n.label for n in snapshot.nodes}
+
+
+class TestSimilitudSemantica:
+    @pytest.fixture
+    def con_vectores(self, store):
+        from tests.knowledge_doubles import DeterministicEmbeddingProvider
+
+        proveedor = DeterministicEmbeddingProvider()
+        textos = {
+            "PostgreSQL": "base de datos relacional con transacciones",
+            "MySQL": "base de datos relacional con transacciones",
+            "Whisper": "transcripción de audio a texto en local",
+        }
+        vectores = proveedor.embed([f"{k}. {v}" for k, v in textos.items()])
+        nodos = {}
+        for (nombre, contenido), vector in zip(textos.items(), vectores):
+            nodo = KnowledgeNode(
+                name=nombre, entity_type=EntityType.TECHNOLOGY, provenance=_prov(),
+                content=contenido, embedding=tuple(vector),
+            )
+            store.upsert_node(nodo)
+            nodos[nombre] = nodo
+        return GalaxyBuilder(store, embeddings=proveedor), nodos
+
+    def test_encuentra_lo_parecido(self, con_vectores):
+        builder, nodos = con_vectores
+        resultado = builder.similar_nodes(nodos["PostgreSQL"].node_id)
+        assert resultado["available"] is True
+        assert resultado["results"][0]["label"] == "MySQL"
+
+    def test_no_se_devuelve_a_si_mismo(self, con_vectores):
+        builder, nodos = con_vectores
+        etiquetas = {r["label"] for r in builder.similar_nodes(nodos["PostgreSQL"].node_id)["results"]}
+        assert "PostgreSQL" not in etiquetas
+
+    def test_lo_no_relacionado_queda_fuera_por_el_umbral(self, con_vectores):
+        builder, nodos = con_vectores
+        etiquetas = {r["label"] for r in builder.similar_nodes(nodos["PostgreSQL"].node_id)["results"]}
+        assert "Whisper" not in etiquetas
+
+    def test_marca_lo_parecido_pero_no_conectado(self, con_vectores):
+        """Es la señal interesante: una relación que probablemente falte
+        registrar en el grafo."""
+        builder, nodos = con_vectores
+        mysql = next(
+            r for r in builder.similar_nodes(nodos["PostgreSQL"].node_id)["results"]
+            if r["label"] == "MySQL"
+        )
+        assert mysql["connected"] is False
+
+    def test_marca_lo_que_ya_esta_conectado(self, store, con_vectores):
+        builder, nodos = con_vectores
+        _link(store, nodos["PostgreSQL"], nodos["MySQL"], RelationType.RELATED_TO)
+        mysql = next(
+            r for r in builder.similar_nodes(nodos["PostgreSQL"].node_id)["results"]
+            if r["label"] == "MySQL"
+        )
+        assert mysql["connected"] is True
+
+    def test_los_resultados_vienen_ordenados(self, con_vectores):
+        builder, nodos = con_vectores
+        puntajes = [r["score"] for r in builder.similar_nodes(nodos["PostgreSQL"].node_id, min_score=0.0)["results"]]
+        assert puntajes == sorted(puntajes, reverse=True)
+
+    def test_un_nodo_sin_vector_lo_dice(self, store, builder):
+        """'No hay' y 'no puedo calcularlo' son cosas distintas."""
+        nodo = _node(store, "SinVector")
+        resultado = builder.similar_nodes(nodo.node_id)
+        assert resultado["available"] is False
+        assert resultado["results"] == []
+        assert resultado["reason"]
+
+    def test_sin_proveedor_el_motivo_lo_explica(self, store):
+        nodo = _node(store, "SinVector")
+        resultado = GalaxyBuilder(store).similar_nodes(nodo.node_id)
+        assert "deshabilitada" in resultado["reason"]
+
+    def test_un_nodo_inexistente(self, builder):
+        assert builder.similar_nodes("fantasma")["available"] is False
+
+    def test_ignora_vectores_de_otra_dimension(self, store, con_vectores):
+        """Un vector de otro modelo daría un número sin sentido, no un
+        parecido bajo."""
+        builder, nodos = con_vectores
+        store.upsert_node(
+            KnowledgeNode(
+                name="OtroModelo", entity_type=EntityType.CONCEPT,
+                provenance=_prov(), embedding=(1.0, 0.0),
+            )
+        )
+        etiquetas = {r["label"] for r in builder.similar_nodes(nodos["PostgreSQL"].node_id, min_score=0.0)["results"]}
+        assert "OtroModelo" not in etiquetas
+
+    def test_un_vector_cero_no_rompe_el_coseno(self, store, con_vectores):
+        builder, nodos = con_vectores
+        dimension = len(nodos["PostgreSQL"].embedding)
+        store.upsert_node(
+            KnowledgeNode(
+                name="Cero", entity_type=EntityType.CONCEPT,
+                provenance=_prov(), embedding=tuple([0.0] * dimension),
+            )
+        )
+        assert builder.similar_nodes(nodos["PostgreSQL"].node_id, min_score=0.0)["available"] is True

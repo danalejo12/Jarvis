@@ -15,10 +15,11 @@ La decisión es del usuario (sección 24 de la especificación).
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable
+
+import re
 
 from app.core.logging_setup import get_logger
 from app.database.db import connect
@@ -31,43 +32,53 @@ from app.knowledge.schema import (
     Relationship,
 )
 
+# Léxico de tecnologías para extracción de términos clave y detección de
+# conflictos semánticos. Mismas categorías que extraction.TECHNOLOGY_LEXICON
+# pero organizadas para comparación por dominio.
+_TECH_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "database": (
+        "postgresql", "mysql", "mongodb", "sqlite", "redis", "elasticsearch",
+        "cassandra", "mariadb", "neo4j", "dynamodb", "supabase", "firebase",
+        "chromadb", "pinecone", "qdrant", "weaviate", "faiss",
+    ),
+    "language": (
+        "python", "javascript", "typescript", "java", "go", "rust", "c#",
+        "c++", "ruby", "php", "kotlin", "swift", "sql", "bash", "powershell",
+    ),
+    "backend_framework": (
+        "django", "flask", "fastapi", "express", "spring", "laravel", "rails",
+    ),
+    "frontend_framework": (
+        "react", "vue", "angular", "svelte", "next.js", "tailwindcss", "bootstrap",
+    ),
+    "infra": (
+        "docker", "kubernetes", "terraform", "ansible", "nginx", "apache",
+    ),
+    "cloud": (
+        "aws", "azure", "netlify", "vercel", "cloudflare",
+    ),
+    "llm_provider": (
+        "openai", "anthropic", "claude", "gpt-4", "gemini", "groq", "ollama",
+        "openrouter", "mistral", "llama",
+    ),
+}
+
+# Índice inverso: tecnología casefold → categoría
+_TECH_TO_CATEGORY: dict[str, str] = {}
+for _cat, _techs in _TECH_CATEGORIES.items():
+    for _t in _techs:
+        _TECH_TO_CATEGORY[_t] = _cat
+
+# Todas las tecnologías como set para búsqueda rápida
+_ALL_TECHNOLOGIES: frozenset[str] = frozenset(_TECH_TO_CATEGORY)
+
+# Patrón de单词边界 para extraer tecnologías
+_TECH_PATTERN = re.compile(
+    r"(?<![\w.])(" + "|".join(re.escape(t) for t in sorted(_ALL_TECHNOLOGIES, key=len, reverse=True)) + r")(?![\w])",
+    re.IGNORECASE,
+)
+
 log = get_logger("knowledge_store")
-
-#: Léxico de tecnologías para detección de conflictos semánticos.
-#: Reutiliza el mismo que usa el extractor de entidades.
-_TECHNOLOGY_LEXICON_lower: set[str] | None = None
-
-
-def _get_tech_lexicon() -> set[str]:
-    """Carga el léxico de tecnologías una sola vez (lazy)."""
-    global _TECHNOLOGY_LEXICON_lower  # noqa: PLW0603
-    if _TECHNOLOGY_LEXICON_lower is None:
-        from app.knowledge.extraction import TECHNOLOGY_LEXICON
-        _TECHNOLOGY_LEXICON_lower = {t.lower() for t in TECHNOLOGY_LEXICON}
-    return _TECHNOLOGY_LEXICON_lower
-
-
-#: Palabras de acción que indican un cambio de dirección.
-_ACTION_VERBS = frozenset({
-    "usamos", "usa", "utilizamos", "utiliza", "corre", "está", "hecho",
-    "construido", "escrito", "migramos", "migró", "cambiamos", "cambió",
-    "elegimos", "eligio", "optamos", "optó", "usaremos", "usará",
-    "vamos a usar", "will use", "migrated to", "switched to", "using",
-    "built with", "written in", "runs on", "uses",
-})
-
-
-def _extract_key_terms(text: str) -> set[str]:
-    """Extrae términos clave (tecnologías) de un texto.
-
-    Solo devuelve tecnologías del léxico conocido. Un término que no está
-    en el léxico no se extrae: esto evita que "el sistema usa mucha memoria"
-    cree un término "memoria" que después cause un falso conflicto con
-    "almacenamos en memoria".
-    """
-    lexicon = _get_tech_lexicon()
-    palabras = re.findall(r"[\wáéíóúñÁÉÍÓÚÑ#+.]+", text.lower())
-    return {p for p in palabras if p in lexicon}
 
 
 class KnowledgeStore:
@@ -168,6 +179,27 @@ class KnowledgeStore:
             ).fetchall()
         return [self._node_from_row(f) for f in filas]
 
+    def nodes_with_embeddings(self, limit: int = 2000) -> list[KnowledgeNode]:
+        """Nodos que ya tienen vector calculado.
+
+        Existe para la similitud semántica de la galaxia: comparar contra
+        todo el grafo traería nodos sin vector que después hay que descartar
+        uno por uno."""
+        with connect(self._database_path) as conn:
+            filas = conn.execute(
+                "SELECT * FROM knowledge_nodes WHERE embedding IS NOT NULL "
+                "ORDER BY importance DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [self._node_from_row(f) for f in filas]
+
+    def count_embedded_nodes(self) -> int:
+        with connect(self._database_path) as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM knowledge_nodes WHERE embedding IS NOT NULL"
+            ).fetchone()
+        return int(row["c"])
+
     def count_nodes(self) -> int:
         with connect(self._database_path) as conn:
             row = conn.execute("SELECT COUNT(*) AS c FROM knowledge_nodes").fetchone()
@@ -179,58 +211,63 @@ class KnowledgeStore:
         """`ConflictReport` si ya existe un nodo del mismo sujeto con
         contenido distinto; `None` si es nuevo o dice lo mismo.
 
-        Dos capas de detección, de conservadora a agresiva:
+        Dos capas de comparación:
 
-        1. **Igualdad exacta normalizada** — detecta dos redacciones distintas
-           de lo mismo sin false positives.
-        2. **Contradicción semántica por términos clave** — detecta cuando dos
-           textos hablan del mismo sujeto pero mencionan tecnologías,
-           decisiones o acciones incompatibles (ej: "usamos PostgreSQL" vs
-           "migramos a MongoDB"). Usa solamente entidades del léxico de
-           tecnologías del extractor, no un clasificador improvisado.
-
-        Prefiere un falso negativo antes que molestar al usuario con un
-        conflicto inventado."""
+        1. **Exacta normalizada** — contenido normalizado por espacios y
+           mayúsculas. Conservadora: prefiere un falso negativo antes que
+           molestar al usuario con un conflicto inventado.
+        2. **Semántica** — detecta tecnologías incompatibles dentro de la
+           misma categoría (bases de datos, frameworks, lenguajes). Un
+           nodo que dice "PostgreSQL" y otro que dice "MongoDB" son
+           conflictos reales aunque la redacción sea completamente
+           distinta."""
         existentes = self.find_by_key(incoming.entity_type, incoming.name)
         for existente in existentes:
             if existente.node_id == incoming.node_id:
                 continue
+            # Capa 1: igualdad exacta normalizada
             if self._normalizar(existente.content) != self._normalizar(incoming.content):
-                return ConflictReport(existing=existente, incoming=incoming)
-            if self._semantic_conflict(existente.content, incoming.content):
-                return ConflictReport(existing=existente, incoming=incoming)
+                # Capa 2: si ambos lados mencionan tecnologías, verificar
+                # que no sean incompatibles. Si no hay tecnologías en ambos
+                # lados, el conflicto se mantiene por diferencia textual.
+                if self._has_semantic_conflict(existente.content, incoming.content):
+                    return ConflictReport(existing=existente, incoming=incoming)
+                terms_a = _extract_key_terms(existente.content)
+                terms_b = _extract_key_terms(incoming.content)
+                if not terms_a and not terms_b:
+                    # Sin tecnologías en ningún lado: conflicto por diferencia
+                    # textual (comportamiento original).
+                    return ConflictReport(existing=existente, incoming=incoming)
         return None
 
     @staticmethod
-    def _semantic_conflict(text_a: str, text_b: str) -> bool:
-        """Detecta contradicciones semánticas entre dos textos del mismo sujeto.
+    def _has_semantic_conflict(text_a: str, text_b: str) -> bool:
+        """Verifica si dos textos contienen tecnologías incompatibles.
 
-        Extrae términos de tecnología (patrón de mayúsculas + léxico conocido)
-        y verifica si ambos textos mencionan tecnologías distintas para el
-        mismo rol. Un solo término compartido o ambos vacíos no es conflicto;
-        tecnologías distintas en ambos lados SÍ lo es.
-
-        Ejemplos que detecta:
-        - "usamos PostgreSQL" vs "migramos a MongoDB" → True
-        - "Python como lenguaje principal" → "Python sigue siendo principal" → False
-        - "Django para el backend" vs "usamos FastAPI" → True
-        """
-        if not text_a or not text_b:
-            return False
-
+        Dos textos tienen conflicto semántico si mencionan tecnologías
+        *distintas* dentro de la misma categoría (ej: PostgreSQL vs
+        MongoDB en 'database'). Si ambas partes mencionan la misma
+        tecnología, o si una no menciona nada, no hay conflicto."""
         terms_a = _extract_key_terms(text_a)
         terms_b = _extract_key_terms(text_b)
-
         if not terms_a or not terms_b:
             return False
-
-        shared = terms_a & terms_b
-        if shared:
-            return False
-
-        unique_a = terms_a - terms_b
-        unique_b = terms_b - terms_a
-        return len(unique_a) > 0 and len(unique_b) > 0
+        # Agrupar por categoría
+        cats_a: dict[str, set[str]] = {}
+        cats_b: dict[str, set[str]] = {}
+        for t in terms_a:
+            cat = _TECH_TO_CATEGORY.get(t)
+            if cat:
+                cats_a.setdefault(cat, set()).add(t)
+        for t in terms_b:
+            cat = _TECH_TO_CATEGORY.get(t)
+            if cat:
+                cats_b.setdefault(cat, set()).add(t)
+        # Conflicto si alguna categoría tiene tecnologías distintas
+        for cat in set(cats_a) & set(cats_b):
+            if cats_a[cat] != cats_b[cat]:
+                return True
+        return False
 
     # --- relaciones ----------------------------------------------------
 
@@ -381,3 +418,14 @@ class KnowledgeStore:
 
 def nodes_by_id(nodes: Iterable[KnowledgeNode]) -> dict[str, KnowledgeNode]:
     return {n.node_id: n for n in nodes}
+
+
+def _extract_key_terms(text: str) -> set[str]:
+    """Extrae tecnologías conocidas de un texto.
+
+    Devuelve un set de nombres casefolded. Un texto vacío o sin
+    tecnologías devuelve un set vacío. No inventa: solo reconoce lo que
+    está en el léxico."""
+    if not text.strip():
+        return set()
+    return {match.group(1).casefold() for match in _TECH_PATTERN.finditer(text)}

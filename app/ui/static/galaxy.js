@@ -38,6 +38,10 @@
     class: "Clase", api: "API", source: "Fuente", event: "Evento",
   };
 
+  // Debe coincidir con `_OPENABLE_SOURCE_TYPES` de `app/ui/window.py`. Un
+  // test verifica que no se desincronicen.
+  const OPENABLE_SOURCES = new Set(["document", "code", "vault_note"]);
+
   const RELATION_LABEL = {
     uses: "usa", depends_on: "depende de", related_to: "se relaciona con",
     part_of: "es parte de", created_by: "creado por", mentions: "menciona",
@@ -90,8 +94,8 @@
     camera: { yaw: 0.6, pitch: -0.25, distance: 900, panX: 0, panY: 0 },
     drag: null,
     selectedId: null, hoveredId: null, focusId: "",
-    filters: { types: [], query: "", depth: 2, minConfidence: 0 },
-    availableTypes: [], stats: null,
+    filters: { types: [], query: "", depth: 2, minConfidence: 0, project: "", since: "", until: "" },
+    availableTypes: [], availableProjects: [], timeline: null, stats: null,
     running: false, frame: null, autoRotate: true,
     settleTicks: 0, loaded: false, loading: false,
   };
@@ -109,6 +113,9 @@
         types: state.filters.types,
         query: options.keepQuery === false ? "" : state.filters.query,
         focusId: state.focusId,
+        project: state.filters.project,
+        since: state.filters.since,
+        until: state.filters.until,
         depth: state.filters.depth,
         minConfidence: state.filters.minConfidence,
         maxNodes: 300,
@@ -173,10 +180,14 @@
 
     state.stats = payload.stats || null;
     state.availableTypes = payload.availableTypes || [];
+    state.availableProjects = payload.availableProjects || [];
+    state.timeline = payload.timeline || null;
     state.settleTicks = 0;
     state.loaded = true;
 
     renderTypeFilters();
+    renderProjectFilter();
+    renderTimeline();
     renderStats(payload);
     start();
   }
@@ -566,6 +577,79 @@
     });
   }
 
+  function renderProjectFilter() {
+    if (!el.projects) return;
+    const previo = state.filters.project;
+    el.projects.innerHTML = "";
+
+    const todos = document.createElement("option");
+    todos.value = "";
+    todos.textContent = "Todos los proyectos";
+    el.projects.appendChild(todos);
+
+    state.availableProjects.forEach((nombre) => {
+      const opcion = document.createElement("option");
+      opcion.value = nombre;
+      opcion.textContent = nombre;
+      el.projects.appendChild(opcion);
+    });
+
+    el.projects.value = previo;
+    // Sin proyectos en el grafo el selector se esconde: un control con una
+    // sola opción vacía es ruido que el usuario prueba y no hace nada.
+    el.projects.classList.toggle("hidden", state.availableProjects.length === 0);
+  }
+
+  function renderTimeline() {
+    if (!el.timeline) return;
+    const tl = state.timeline;
+    // Un grafo ingerido de una sola vez tiene span 0: no hay nada que
+    // recorrer, y mostrar un control muerto es peor que no mostrarlo.
+    if (!tl || !tl.min || !tl.buckets || tl.buckets.length < 2) {
+      el.timeline.classList.add("hidden");
+      return;
+    }
+    el.timeline.classList.remove("hidden");
+
+    const maximo = Math.max(...tl.buckets.map((b) => b.count), 1);
+    el.timelineBars.innerHTML = "";
+    tl.buckets.forEach((bucket, i) => {
+      const barra = document.createElement("div");
+      barra.className = "galaxy-tl-bar";
+      barra.style.height = `${Math.max(3, (bucket.count / maximo) * 100)}%`;
+      barra.title = `${bucket.count} nodos · ${formatDate(bucket.from)}`;
+      // Clic en una barra = ver solo ese tramo. Es el gesto más directo
+      // para "¿qué aprendí en esta época?".
+      barra.addEventListener("click", () => {
+        state.filters.since = bucket.from;
+        state.filters.until = bucket.to;
+        highlightBucket(i);
+        load();
+      });
+      el.timelineBars.appendChild(barra);
+    });
+
+    if (el.timelineRange) {
+      el.timelineRange.textContent = state.filters.since
+        ? `${formatDate(state.filters.since)} → ${formatDate(state.filters.until)}`
+        : `Todo: ${formatDate(tl.min)} → ${formatDate(tl.max)}`;
+    }
+  }
+
+  function highlightBucket(indice) {
+    if (!el.timelineBars) return;
+    Array.from(el.timelineBars.children).forEach((barra, i) => {
+      barra.classList.toggle("active", i === indice);
+    });
+  }
+
+  function clearTimeRange() {
+    state.filters.since = "";
+    state.filters.until = "";
+    highlightBucket(-1);
+    load();
+  }
+
   function renderStats(payload) {
     if (!el.stats) return;
     const s = payload.stats || {};
@@ -633,8 +717,34 @@
     frag.appendChild(relationGroup("Relaciones entrantes", detalle.incoming, false));
     frag.appendChild(relationGroup("Aparece en", detalle.documents, true));
 
+    const similares = document.createElement("div");
+    similares.className = "galaxy-relations galaxy-similar";
+    similares.dataset.for = detalle.id;
+    frag.appendChild(similares);
+
     const acciones = document.createElement("div");
     acciones.className = "galaxy-actions";
+
+    // Solo se ofrece abrir cuando la fuente ES un archivo: un nodo que salió
+    // de una conversación no tiene nada que abrir, y un botón que siempre
+    // falla enseña a ignorarlo.
+    if (OPENABLE_SOURCES.has(detalle.sourceType)) {
+      const abrir = document.createElement("button");
+      abrir.className = "galaxy-btn";
+      abrir.textContent = "Abrir documento de origen";
+      abrir.addEventListener("click", async () => {
+        abrir.disabled = true;
+        try {
+          const r = await call("open_source_document", detalle.id);
+          if (!r || !r.ok) setStatus(r?.error || "No se pudo abrir el documento.");
+          else setStatus(`Abierto: ${r.path}`);
+        } finally {
+          abrir.disabled = false;
+        }
+      });
+      acciones.appendChild(abrir);
+    }
+
     const centrar = document.createElement("button");
     centrar.className = "galaxy-btn";
     centrar.textContent = "Centrar en este nodo";
@@ -653,6 +763,57 @@
 
     el.inspector.innerHTML = "";
     el.inspector.appendChild(frag);
+    loadSimilar(detalle.id, similares);
+  }
+
+  async function loadSimilar(nodeId, contenedor) {
+    let datos;
+    try {
+      datos = await call("get_similar_nodes", nodeId);
+    } catch (err) {
+      return;
+    }
+    // Se pudo haber seleccionado otro nodo mientras esto viajaba: sin este
+    // chequeo, la respuesta vieja pisaría el inspector del nodo nuevo.
+    if (!contenedor.isConnected || contenedor.dataset.for !== nodeId) return;
+
+    const h = document.createElement("h4");
+    h.textContent = "Semánticamente parecidos";
+    contenedor.appendChild(h);
+
+    if (!datos || !datos.available) {
+      const nota = document.createElement("div");
+      nota.className = "empty-hint";
+      // El motivo se muestra tal cual: "no hay" y "no puedo calcularlo" son
+      // cosas distintas y el usuario merece saber cuál es.
+      nota.textContent = datos?.reason || "No disponible.";
+      contenedor.appendChild(nota);
+      return;
+    }
+    if (!datos.results.length) {
+      const nota = document.createElement("div");
+      nota.className = "empty-hint";
+      nota.textContent = "Ningún otro nodo se le parece lo suficiente.";
+      contenedor.appendChild(nota);
+      return;
+    }
+
+    datos.results.forEach((r) => {
+      const fila = document.createElement("button");
+      fila.className = "galaxy-relation";
+      fila.style.setProperty("--node-color", TYPE_COLOR[r.type] || DEFAULT_COLOR);
+      // Un parecido alto SIN conexión es la señal interesante: una relación
+      // que probablemente falte registrar en el grafo.
+      const marca = r.connected ? "" : ' <span class="galaxy-unlinked">sin conectar</span>';
+      fila.innerHTML =
+        `<span class="galaxy-relation-verb">${Math.round(r.score * 100)}%</span>` +
+        `<span class="galaxy-relation-target">${escapeHtml(r.label)}${marca}</span>`;
+      fila.addEventListener("click", () => {
+        if (state.nodes.some((n) => n.id === r.id)) selectNode(r.id);
+        else focusOn(r.id);
+      });
+      contenedor.appendChild(fila);
+    });
   }
 
   function metaRow(label, value, tone) {
@@ -781,6 +942,10 @@
     el.search = document.getElementById("galaxySearch");
     el.results = document.getElementById("galaxyResults");
     el.focusBar = document.getElementById("galaxyFocusBar");
+    el.projects = document.getElementById("galaxyProjects");
+    el.timeline = document.getElementById("galaxyTimeline");
+    el.timelineBars = document.getElementById("galaxyTimelineBars");
+    el.timelineRange = document.getElementById("galaxyTimelineRange");
 
     resize();
     bindCanvas();
@@ -795,6 +960,16 @@
       });
     }
 
+    el.projects?.addEventListener("change", (ev) => {
+      state.filters.project = ev.target.value;
+      // Elegir un proyecto sale del foco: son dos formas del mismo gesto y
+      // combinarlas daría un resultado que el usuario no pidió.
+      state.focusId = "";
+      el.focusBar?.classList.add("hidden");
+      load();
+    });
+
+    document.getElementById("galaxyTimelineClear")?.addEventListener("click", clearTimeRange);
     document.getElementById("galaxyReset")?.addEventListener("click", resetView);
     document.getElementById("galaxyReload")?.addEventListener("click", () => load());
     document.getElementById("galaxyClearFocus")?.addEventListener("click", clearFocus);

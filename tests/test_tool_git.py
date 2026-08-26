@@ -41,8 +41,16 @@ def _error_data(result) -> dict:
 # --- detección de repositorio -----------------------------------------------
 
 
-async def test_repository_status_on_non_git_directory_returns_structured_error(tmp_path):
+async def test_repository_status_on_non_git_directory_returns_structured_error(tmp_path, monkeypatch):
     tool = _tool_for(tmp_path)
+
+    import app.tools.git as git_module
+
+    async def _no_repo(*args, **kwargs):
+        from app.tools.process_utils import ProcessResult
+        return ProcessResult(returncode=128, stdout="", stderr="fatal: not a git repository", timed_out=False)
+
+    monkeypatch.setattr(git_module, "run_subprocess", _no_repo)
 
     result = await tool.execute(operacion="repository_status")
 

@@ -253,6 +253,23 @@ class ApplicationController:
             self.events.publish(Event("speaking.failed", {}))
         self._set(JarvisState.IDLE, "speaking.finished")
 
+    async def barge_in(self) -> bool:
+        """Interrumpe a JARVIS mientras habla (barge-in).
+
+        Si JARVIS está en SPEAKING, detiene el TTS, transiciona a
+        INTERRUPTED y retorna True. Si no está hablando, es un no-op
+        y retorna False.
+
+        La GUI o el voice loop llaman esto cuando detectan que el usuario
+        empezó a hablar mientras JARVIS estaba reproduciendo audio.
+        """
+        if self._state.status.state != JarvisState.SPEAKING:
+            return False
+
+        log.info("BARGE-IN: interrumpiendo TTS")
+        self._set(JarvisState.INTERRUPTED, "speaking.interrupted")
+        return True
+
     def confirm_action(self, request_id: str) -> None:
         if self._confirmation is not None:
             self._confirmation.resolve(request_id, True)

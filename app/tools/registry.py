@@ -60,6 +60,16 @@ def _automation_tools(vault: ObsidianVault) -> tuple[Tool, ...]:
     )
 
 
+def _web_tools() -> tuple[Tool, ...]:
+    """Tools de web research. Solo disponibles si httpx/duckduckgo_search
+    están instalados — si no, devuelven tupla vacía (degradación graciosa)."""
+    try:
+        from app.tools.web_research import ResearchTool, WebFetchTool, WebSearchTool
+        return (WebSearchTool(), WebFetchTool(), ResearchTool())
+    except ImportError:
+        return ()
+
+
 def build_tool_registry(
     vault: ObsidianVault,
     include_blocked: bool = False,
@@ -93,7 +103,7 @@ def build_tool_registry(
     """
     policy = file_policy or FileAccessPolicy((Path.cwd(), vault._vault_path))
     workspace = workspace_path or Path.cwd()
-    todas = _base_tools(policy, workspace, event_bus) + _memory_tools(vault) + _automation_tools(vault)
+    todas = _base_tools(policy, workspace, event_bus) + _memory_tools(vault) + _automation_tools(vault) + _web_tools()
 
     # Second Brain (Fase 2): las tools de conocimiento solo existen si la
     # capa está construida. `knowledge=None` deja el registro exactamente

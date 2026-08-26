@@ -133,6 +133,10 @@ De la sección 8 de la especificación:
 | Pedido | Cómo se resuelve |
 |---|---|
 | zoom · rotate · pan | Rueda · arrastrar · Shift+arrastrar |
+| timeline | Histograma de 24 tramos, clicable, sobre el rango real del grafo |
+| project filtering | Selector con los proyectos que existen como nodo |
+| semantic similarity | Sección propia del inspector, separada de los clusters |
+| document opening | Botón que abre el archivo con la app por defecto |
 | search | Buscador con resultados clicables que enfocan el nodo |
 | filters | Chips por tipo, **solo de los tipos que realmente tienen nodos** |
 | node selection | Clic; el nodo y sus vecinos se resaltan y el resto se atenúa |
@@ -153,21 +157,87 @@ el canvas — un panel con seis gestos distintos que no los enseña no se usa.
 
 ---
 
-## 4. Limitaciones conocidas
+## 4. Cierre de la sección 8
+
+Los cuatro puntos que habían quedado declarados como faltantes ya están:
+
+### Timeline
+
+`GalaxyBuilder.timeline()` devuelve el rango real del grafo con un histograma
+de 24 tramos, y `build(since=, until=)` filtra por él. En la UI son barras
+clicables: la altura es cuántos nodos se actualizaron en ese tramo, así se ve
+de un vistazo dónde se concentró el conocimiento, y un clic muestra solo esa
+época.
+
+Tres decisiones que importan:
+
+- **El eje se calcula sobre todo el grafo, nunca sobre lo filtrado.** Si se
+  recalculara con cada filtro, el control se movería bajo el cursor del usuario
+  mientras lo arrastra.
+- **Un grafo ingerido de una sola vez da un solo tramo**, y el control se
+  esconde. Es el caso más frecuente al empezar; un histograma plano de 24
+  barras iguales no comunica nada.
+- **Una fecha ilegible se ignora en vez de vaciar la galaxia** — el control
+  puede mandar un valor a medio escribir. Y un rango invertido se corrige, en
+  lugar de devolver vacío, que se vería idéntico a "no hay nada en ese período".
+
+### Filtro por proyecto
+
+Selector poblado con los proyectos que **existen como nodo en el grafo**, no
+con los que `ProjectMemory` tiene registrados: un proyecto registrado pero sin
+nodos aparecería en la lista y no dibujaría nada. Elegir uno sale del modo
+foco — son dos formas del mismo gesto y combinarlas daría un resultado que el
+usuario no pidió.
+
+### Abrir el documento de origen
+
+Botón en el inspector, con tres controles y ninguno opcional:
+
+1. **La misma `FileAccessPolicy`** que usan las tools de archivos y la
+   ingestión. Indexar y abrir son la misma clase de acceso.
+2. **Allow-list de extensiones.** `os.startfile` sobre un `.exe`, `.bat` o
+   `.ps1` lo **ejecuta**. Es allow-list y no deny-list porque enumerar lo
+   peligroso siempre deja algo afuera. Hay un test parametrizado sobre siete
+   extensiones ejecutables que verifica que ninguna esté permitida.
+3. **Solo fuentes que son archivos.** Un nodo que salió de una conversación o
+   de una inferencia no tiene nada que abrir, y el botón directamente no
+   aparece: uno que siempre falla enseña a ignorarlo.
+
+### Similitud semántica
+
+`similar_nodes()` compara vectores de nodo por coseno. Los vectores se calculan
+**durante la ingestión**, de forma incremental: unos pocos nodos por documento,
+en vez de un reindexado global que obligaría al usuario a esperar.
+
+Sigue **deliberadamente separada de los clusters**, que son componentes
+conexas. Dos nodos pueden hablar de lo mismo sin estar conectados; mezclar las
+dos señales en el mismo color confundiría dos conceptos distintos. Por eso vive
+en el inspector y no repinta el grafo.
+
+Y ahí está lo interesante: cada resultado trae `connected`, y **un parecido
+alto sin conexión es una relación que probablemente falte registrar**. En la
+prueba real, `MySQL` salió 0.96 similar a `PostgreSQL` y sin conectar — la UI
+lo marca con una etiqueta "sin conectar".
+
+Sin embeddings devuelve `available: False` **con el motivo**, y la UI lo
+muestra tal cual: "no hay parecidos" y "no puedo calcularlo" son cosas
+distintas.
+
+---
+
+## 5. Limitaciones que quedan
 
 | # | Limitación | Nota |
 |---|---|---|
 | L1 | **Tope de 300 nodos por vista.** Por encima, la simulación deja de ir a 60fps y —sobre todo— la vista deja de ser legible | Se declara en el payload y se muestra en pantalla |
-| L2 | **Sin timeline.** La especificación pide filtro temporal; los nodos tienen `created_at`/`updated_at` pero no hay control de tiempo en la UI | Los datos están, falta el control |
-| L3 | **Sin filtro por proyecto.** El foco cubre el caso, pero un selector explícito de proyecto sería más directo | `ProjectMemory` ya expone `list_projects()` |
-| L4 | **Sin similitud semántica en el layout.** Los clusters son topológicos, no semánticos. Agrupar por embedding es posible —los vectores existen— pero sería otra cosa, y mezclarla con las componentes conexas sin distinguirlas confundiría dos conceptos distintos | Deliberado |
-| L5 | **Sin abrir el documento de origen.** El inspector muestra el archivo; no lo abre | Falta una tool o un handler |
-| L6 | **La verificación del renderer necesita Node**, que no es dependencia del proyecto | El script es opcional y está fuera de pytest |
-| L7 | **`O(n²)` en la repulsión.** Con 300 nodos son 45.000 pares por frame: irrelevante. Si algún día sube el tope, hace falta Barnes-Hut | Documentado en el código |
+| L2 | **Los vectores de nodo solo se calculan al ingerir.** Un nodo creado antes de activar los embeddings queda sin vector hasta que se reingiera su documento | El motivo se muestra en el inspector; falta una tool de reindexado |
+| L3 | **La similitud es `O(n)` en Python puro.** Con miles de nodos habría que llevarla a NumPy como en `VectorStore` | Documentado |
+| L4 | **La verificación del renderer necesita Node**, que no es dependencia del proyecto | El script es opcional y está fuera de pytest |
+| L5 | **`O(n²)` en la repulsión.** Con 300 nodos son 45.000 pares por frame: irrelevante. Si algún día sube el tope, hace falta Barnes-Hut | Documentado en el código |
 
 ---
 
-## 5. Definition of Done — Phase 3
+## 6. Definition of Done — Phase 3
 
 | Criterio | Estado | Evidencia |
 |---|---|---|
@@ -181,13 +251,14 @@ el canvas — un panel con seis gestos distintos que no los enseña no se usa.
 
 ---
 
-## 6. Estado acumulado
+## 7. Estado acumulado
 
 | | Baseline | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
-| Tests que pasan | 629 | 749 | 981 | **1058** |
+| Tests que pasan | 629 | 749 | 981 | **1111** |
 | Regresiones | — | 0 | 0 | **0** |
 | Módulos nuevos | — | 7 | +9 | **+2** |
+| Tests de la fase | — | — | — | **130** |
 | Tools | 22 | 22 | 26 | 26 |
 | Paneles de GUI | 11 | 11 | 11 | **12** |
 
@@ -195,7 +266,7 @@ De la especificación 5.0:
 
 | § | Capacidad | Antes | Ahora |
 |---|---|---|---|
-| 8 | 3D Knowledge Galaxy | MISSING | **EXISTING** |
+| 8 | 3D Knowledge Galaxy | MISSING | **EXISTING** (los 14 puntos de la sección) |
 | 29 | UI principal | PARTIAL (11 de 14) | **PARTIAL (12 de 14 — falta Research)** |
 
 Pendiente: Web Research (4), Voice/barge-in (5), Personality (6), Computer
@@ -204,7 +275,7 @@ de Evidence.
 
 ---
 
-## 7. Sigue pendiente, y es tuyo
+## 8. Sigue pendiente, y es tuyo
 
 **Tres fases encima y el árbol sigue sin commitear.**
 

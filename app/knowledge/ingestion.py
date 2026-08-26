@@ -175,15 +175,6 @@ class IngestionPipeline:
         self._llm_extractor = llm_extractor
         self._events = event_bus
 
-    def set_llm_extractor(self, extractor: EntityExtractor | None) -> None:
-        """Conecta el extractor LLM después de la construcción inicial.
-
-        Útil cuando el proveedor LLM se construye después del pipeline
-        (el caso típico: knowledge services se arma antes del provider
-        porque el system prompt necesita el contexto de proyectos).
-        """
-        self._llm_extractor = extractor
-
     @property
     def embeddings_available(self) -> bool:
         return self._embeddings.available
@@ -250,6 +241,7 @@ class IngestionPipeline:
         extraccion = self._extract(document)
         nodos = self._materialize_entities(document, extraccion)
         relaciones = self._materialize_relations(document, extraccion, nodos)
+        self._embed_nodes(list(nodos.values()))
 
         resultado.chunks = len(fragmentos)
         resultado.embedded = embebidos
@@ -267,41 +259,6 @@ class IngestionPipeline:
         )
         log.info("[Ingestion] %s", resultado.summary())
         return resultado
-
-    async def enhance_document_with_llm(self, document: SourceDocument) -> dict[str, int]:
-        """Enriquece un documento ya ingerido con extracción LLM.
-
-        Ejecuta el `LLMEntityExtractor` (si está configurado) sobre el
-        texto del documento y materializa las entidades y relaciones
-        adicionales en el grafo. Esto es asíncrono porque habla con un
-        proveedor de LLM remoto.
-
-        Devuelve un dict con las estadísticas de la extracción LLM:
-        `{"entities": N, "relations": N}`. Si no hay extractor LLM
-        configurado o falla, devuelve ceros — la ingestión base ya está hecha.
-        """
-        if self._llm_extractor is None:
-            return {"entities": 0, "relations": 0}
-
-        from app.knowledge.extraction import LLMEntityExtractor
-
-        if not isinstance(self._llm_extractor, LLMEntityExtractor):
-            return {"entities": 0, "relations": 0}
-
-        extraccion_llm = await self._llm_extractor.extract_async(
-            document.text, document.provenance
-        )
-        if extraccion_llm.is_empty:
-            return {"entities": 0, "relations": 0}
-
-        nodos = self._materialize_entities(document, extraccion_llm)
-        relaciones = self._materialize_relations(document, extraccion_llm, nodos)
-
-        log.info(
-            "[Ingestion] LLM extracción: %d entidades, %d relaciones adicionales para '%s'",
-            len(nodos), relaciones, document.title,
-        )
-        return {"entities": len(nodos), "relations": relaciones}
 
     def ingest_directory(
         self,
@@ -334,9 +291,95 @@ class IngestionPipeline:
             "embedded_chunks": self._vectors.count_embedded(),
             "nodes": self._graph.count_nodes(),
             "relations": self._graph.count_relations(),
+            "embedded_nodes": self._graph.count_embedded_nodes(),
             "embeddings_available": self.embeddings_available,
             "embedding_model": self._embeddings.model_name if self.embeddings_available else None,
         }
+
+    def set_llm_extractor(self, extractor: EntityExtractor | None) -> None:
+        """Cambia el extractor LLM en runtime. `None` desactiva la
+        extracción LLM sin tocar el extractor base."""
+        self._llm_extractor = extractor
+
+    async def enhance_document_with_llm(self, document: SourceDocument) -> dict[str, int]:
+        """Enriquece un documento ya ingerido con extracción LLM.
+
+        El extractor LLM se corre *después* de la ingestión base para no
+        bloquear el lote. Solo agrega entidades/relaciones nuevas; las que
+        ya existen se quedan con su confianza original.
+
+        Devuelve un dict con las cantidades agregadas, no un
+        IngestionResult: esto es un enriquecimiento, no una ingestión."""
+        if self._llm_extractor is None:
+            return {"entities": 0, "relations": 0}
+
+        # Solo extractores con extract_async (LLMEntityExtractor) se usan
+        extract_fn = getattr(self._llm_extractor, "extract_async", None)
+        if extract_fn is None or not callable(extract_fn):
+            return {"entities": 0, "relations": 0}
+
+        from app.knowledge.schema import Provenance, SourceType
+
+        provenance = Provenance(type=SourceType.USER, locator=document.provenance.locator)
+        try:
+            llm_result = await extract_fn(document.text, provenance)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("[Ingestion] Fallo en extracción LLM: %s", exc)
+            return {"entities": 0, "relations": 0}
+
+        entities_created = 0
+        relations_created = 0
+
+        for entidad in llm_result.entities:
+            existentes = self._graph.find_by_key(entidad.entity_type, entidad.name)
+            if existentes:
+                continue
+            proc = Provenance(
+                type=document.provenance.type,
+                locator=document.provenance.locator,
+                label=document.provenance.label,
+                excerpt=entidad.evidence,
+            )
+            nodo = KnowledgeNode(
+                name=entidad.name,
+                entity_type=entidad.entity_type,
+                content=entidad.evidence,
+                provenance=proc,
+                confidence=entidad.confidence,
+                kind=_KIND_BY_ENTITY.get(entidad.entity_type, MemoryKind.FACT),
+                layer=MemoryLayer.GRAPH,
+                importance=0.5,
+            )
+            self._graph.upsert_node(nodo)
+            entities_created += 1
+
+        # Las relaciones del LLM se materializan solo si ambos extremos
+        # existen como nodos en el grafo.
+        for relacion in llm_result.relations:
+            origen_list = self._graph.find_by_key(EntityType.CONCEPT, relacion.source_name)
+            destino_list = self._graph.find_by_key(EntityType.CONCEPT, relacion.target_name)
+            # Buscar también como TECHNOLOGY y otros tipos
+            if not origen_list:
+                origen_list = self._graph.find_by_key(EntityType.TECHNOLOGY, relacion.source_name)
+            if not destino_list:
+                destino_list = self._graph.find_by_key(EntityType.TECHNOLOGY, relacion.target_name)
+            if origen_list and destino_list:
+                self._graph.add_relation(
+                    Relationship(
+                        source_id=origen_list[0].node_id,
+                        target_id=destino_list[0].node_id,
+                        type=relacion.relation_type,
+                        provenance=Provenance(
+                            type=document.provenance.type,
+                            locator=document.provenance.locator,
+                            label=document.provenance.label,
+                        ),
+                        confidence=relacion.confidence,
+                    )
+                )
+                relations_created += 1
+
+        return {"entities": entities_created, "relations": relations_created}
 
     # --- internos ------------------------------------------------------
 
@@ -377,6 +420,39 @@ class IngestionPipeline:
             return chunks, 0
 
         return [c.with_embedding(v) for c, v in zip(chunks, vectores)], len(chunks)
+
+    def _embed_nodes(self, nodes: list[KnowledgeNode]) -> int:
+        """Calcula el vector de los nodos tocados por esta ingestión.
+
+        Es lo que habilita la similitud semántica del grafo, y se hace acá
+        —incremental, unos pocos nodos por documento— en vez de con un
+        reindexado global: el costo queda repartido y nunca hay un momento en
+        que el usuario tenga que esperar a que se embeba todo el grafo.
+
+        Si falla, los nodos quedan sin vector y el resto sigue: la similitud
+        es una capacidad extra, no un requisito para tener el grafo.
+        """
+        if not nodes or not self._embeddings.available:
+            return 0
+
+        pendientes = [n for n in nodes if n.embedding is None]
+        if not pendientes:
+            return 0
+
+        textos = [f"{n.name}. {n.content}".strip() for n in pendientes]
+        try:
+            vectores = self._embeddings.embed(textos)
+        except Exception as exc:  # noqa: BLE001 — la similitud es opcional, el grafo no
+            log.warning("[Ingestion] No se pudieron embeber los nodos: %s", exc)
+            return 0
+
+        if len(vectores) != len(pendientes):
+            log.warning("[Ingestion] Vectores de nodo desalineados — se descartan.")
+            return 0
+
+        for nodo, vector in zip(pendientes, vectores):
+            self._graph.upsert_node(nodo.with_update(embedding=tuple(vector)))
+        return len(pendientes)
 
     def _extract(self, document: SourceDocument) -> ExtractionResult:
         try:

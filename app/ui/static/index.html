@@ -191,6 +191,7 @@
             <div class="galaxy-results hidden" id="galaxyResults"></div>
           </div>
           <div class="galaxy-controls">
+            <select class="galaxy-select hidden" id="galaxyProjects"></select>
             <button class="galaxy-btn ghost" id="galaxyAutoRotate">Rotación: ON</button>
             <button class="galaxy-btn ghost" id="galaxyReset">Centrar vista</button>
             <button class="galaxy-btn ghost" id="galaxyReload">Recargar</button>
@@ -198,6 +199,14 @@
         </div>
 
         <div class="galaxy-filters" id="galaxyFilters"></div>
+
+        <div class="galaxy-timeline hidden" id="galaxyTimeline">
+          <div class="galaxy-tl-bars" id="galaxyTimelineBars"></div>
+          <div class="galaxy-tl-footer">
+            <span id="galaxyTimelineRange">—</span>
+            <button class="galaxy-btn ghost" id="galaxyTimelineClear">Todo el período</button>
+          </div>
+        </div>
 
         <div class="galaxy-focus-bar hidden" id="galaxyFocusBar">
           <span>Vista enfocada en un nodo y su vecindad.</span>
