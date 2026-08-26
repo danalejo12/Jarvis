@@ -433,6 +433,13 @@
         return;
       }
       currentFilesPath = result.path;
+      if (result.parent) {
+        const up = document.createElement("div");
+        up.className = "file-row file-row-dir";
+        up.textContent = "⬆ ..";
+        up.addEventListener("click", () => refreshFiles(result.parent));
+        el.filesBody.appendChild(up);
+      }
       if (!result.entries.length) {
         el.filesBody.appendChild(emptyRow("(carpeta vacía)"));
         return;

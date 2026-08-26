@@ -988,6 +988,7 @@ class JarvisWindow:
             return {"path": str(resuelto), "entries": [], "error": str(exc)}
         return {
             "path": str(resuelto),
+            "parent": str(resuelto.parent) if resuelto.parent != resuelto else None,
             "entries": [{"name": p.name, "is_dir": p.is_dir()} for p in entradas],
         }
 

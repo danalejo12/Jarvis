@@ -1804,3 +1804,14 @@ def test_list_workspace_files_denies_paths_outside_allowed_roots(tmp_path):
 
     assert result["entries"] == []
     assert "error" in result
+
+
+def test_list_workspace_files_reports_parent_for_upward_navigation(tmp_path):
+    (tmp_path / "sub").mkdir()
+    settings = _settings_with_log_dir(tmp_path)
+    window, _ = _attached_window_with_core(_core(tmp_path), settings=settings)
+
+    root_result = window.list_workspace_files()
+    sub_result = window.list_workspace_files(str(tmp_path / "sub"))
+
+    assert sub_result["parent"] == root_result["path"]
