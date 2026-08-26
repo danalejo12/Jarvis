@@ -101,6 +101,14 @@ class Settings:
     memory_semantic_enabled: bool = False
     active_project: str = ""
 
+    # Voice Intelligence (Fase 5): con esto en true, la GUI prende la
+    # escucha continua (el mismo modo del botón de micrófono — sin wake
+    # word repetida entre turnos, ver `JarvisWindow._wake_word_loop`) apenas
+    # arranca, en vez de que el usuario tenga que activarla a mano cada
+    # sesión. Default false para no sorprender a nadie con el micrófono
+    # abierto sin haberlo pedido explícitamente.
+    voice_auto_listen: bool = False
+
 
 def _resolve_path(raw: str) -> Path:
     path = Path(raw)
@@ -200,4 +208,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         ),
         memory_semantic_enabled=_parse_bool("MEMORY_SEMANTIC_ENABLED", False),
         active_project=os.getenv("ACTIVE_PROJECT", "").strip(),
+        voice_auto_listen=_parse_bool("VOICE_AUTO_LISTEN", False),
     )

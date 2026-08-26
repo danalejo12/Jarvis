@@ -399,6 +399,46 @@ class JarvisWindow:
         if not self._start_hidden:
             self._activate_window()
 
+    def start_voice_loops(self) -> None:
+        """Arranca los loops de voz (push-to-talk + wake word) una vez que
+        los proveedores de voz terminan de cargar en segundo plano (ver
+        `main._init_voice_providers`, que corre en un hilo separado para no
+        bloquear el arranque de la GUI — Whisper tarda ~10-20s).
+
+        Verificado en vivo: `_start_backend` evalúa `self._stt`/
+        `self._continuous_listener` UNA sola vez, al arrancar la ventana —
+        en ese momento todavía son `None` porque la carga en background
+        recién termina segundos después. Sin este método, los loops de voz
+        nunca se agendaban y la voz quedaba muerta toda la sesión aunque
+        los proveedores terminaran de cargar bien. Se llama desde el hilo
+        de `_init_voice_providers`, así que agenda en el loop real vía
+        `call_soon_threadsafe` en vez de crear las tasks directo."""
+        if self._loop is None:
+            return
+
+        def _schedule() -> None:
+            if self._stt is not None:
+                self._background_tasks.append(self._loop.create_task(self._voice_loop()))
+            if self._continuous_listener is not None and self._stt is not None:
+                self._background_tasks.append(self._loop.create_task(self._wake_word_loop()))
+
+        self._loop.call_soon_threadsafe(_schedule)
+
+        self._push(
+            "voiceReady",
+            {
+                "voiceEnabled": self._stt is not None and self._tts is not None,
+                "wakeWordEnabled": self._continuous_listener is not None and self._stt is not None,
+            },
+        )
+        # Voice Intelligence: si el usuario pidió escucha continua desde el
+        # arranque (VOICE_AUTO_LISTEN=true), la prendemos apenas la voz está
+        # lista — sin esto, tendría que hacer clic en el micrófono a mano
+        # cada sesión para tener una conversación fluida sin repetir la wake
+        # word en cada turno (ver _wake_word_loop).
+        if self._settings is not None and self._settings.voice_auto_listen and self._continuous_listener is not None:
+            self.toggle_listening(True)
+
     def shutdown(self) -> None:
         """Cierre ordenado: cancela toda tarea de fondo (voz, wake word,
         motor de automatizaciones), para el hotkey global y el ícono de

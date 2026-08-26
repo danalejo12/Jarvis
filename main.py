@@ -480,6 +480,11 @@ def _run_gui(
             window._tts = tts
             window._continuous_listener = continuous_listener
             controller._speak = tts.speak if tts is not None else None
+            # Sin esto, _start_backend ya había evaluado (y descartado)
+            # los loops de voz cuando stt/continuous_listener todavía eran
+            # None — la voz quedaba cargada pero nunca escuchando. Ver
+            # docstring de JarvisWindow.start_voice_loops.
+            window.start_voice_loops()
             log.info("Proveedores de voz cargados correctamente")
         except Exception as e:
             log.warning("No se pudieron cargar proveedores de voz: %s", e)

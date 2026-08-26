@@ -1077,6 +1077,91 @@ def test_toggle_listening_without_argument_flips_current_state(tmp_path):
     assert window._listening_enabled is False
 
 
+def test_start_voice_loops_does_nothing_without_a_running_loop(tmp_path):
+    # `_attached_window_with_core` no fija `window._loop` (a diferencia de
+    # `_attached_window`) — simula el estado real entre que se construye
+    # `JarvisWindow` y que `_start_backend` corre por primera vez.
+    window, _ = _attached_window_with_core(_core(tmp_path))
+
+    window.start_voice_loops()  # no debe lanzar
+
+
+async def test_start_voice_loops_schedules_loops_after_deferred_voice_load(tmp_path):
+    # Reproduce la carga diferida real (main._init_voice_providers):
+    # la ventana se construye SIN stt/continuous_listener (como hace
+    # _run_gui antes de que Whisper termine de cargar en background), y
+    # recién después se asignan como atributos.
+    window, _ = _attached_window(_core(tmp_path), stt=None, tts=None, continuous_listener=None)
+    assert window._background_tasks == []
+
+    listener = _FakeContinuousListener([np.array([0.1], dtype=np.float32)])
+    stt = _FakeSTTWithTranscripts({})
+    window._stt = stt
+    window._continuous_listener = listener
+
+    window.start_voice_loops()
+    await asyncio.sleep(0)  # deja correr el callback agendado con call_soon_threadsafe
+
+    assert len(window._background_tasks) == 2
+    for task in window._background_tasks:
+        task.cancel()
+    for task in window._background_tasks:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+async def test_start_voice_loops_pushes_voice_ready_event(tmp_path):
+    listener = _FakeContinuousListener([np.array([0.1], dtype=np.float32)])
+    stt = _FakeSTTWithTranscripts({})
+    window, fake_window = _attached_window(_core(tmp_path), stt=None, tts=None, continuous_listener=None)
+    window._stt = stt
+    window._tts = _FakeTTS()
+    window._continuous_listener = listener
+
+    window.start_voice_loops()
+    await asyncio.sleep(0)
+
+    assert any(
+        '"voiceReady"' in c and '"voiceEnabled": true' in c and '"wakeWordEnabled": true' in c
+        for c in _dispatched_events(fake_window)
+    )
+    for task in window._background_tasks:
+        task.cancel()
+    for task in window._background_tasks:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+async def test_start_voice_loops_auto_enables_listening_when_configured(tmp_path):
+    import dataclasses
+
+    settings = dataclasses.replace(_settings_with_log_dir(tmp_path), voice_auto_listen=True)
+    listener = _FakeContinuousListener([np.array([0.1], dtype=np.float32)])
+    stt = _FakeSTTWithTranscripts({})
+    window, _ = _attached_window(
+        _core(tmp_path), stt=None, tts=None, continuous_listener=None, settings=settings
+    )
+    window._stt = stt
+    window._continuous_listener = listener
+    assert window._listening_enabled is False
+
+    window.start_voice_loops()
+    await asyncio.sleep(0)
+
+    assert window._listening_enabled is True
+    for task in window._background_tasks:
+        task.cancel()
+    for task in window._background_tasks:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 async def test_wake_word_loop_does_nothing_while_listening_disabled(tmp_path):
     audio = np.array([0.1], dtype=np.float32)
     listener = _FakeContinuousListener([audio])

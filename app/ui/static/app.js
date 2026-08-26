@@ -125,6 +125,9 @@
           setAgentMode(true);
           el.textInput.focus();
           break;
+        case "voiceReady":
+          onVoiceReady(payload);
+          break;
         case "voiceStage":
           onVoiceStage(payload);
           break;
@@ -161,6 +164,17 @@
       window.jarvisPanels.setHotkeyDisplay(payload.globalHotkey || "—");
       window.jarvisPanels.init();
     }
+  }
+
+  function onVoiceReady(payload) {
+    // La voz termina de cargar unos segundos después de "ready" (Whisper
+    // tarda ~10-20s) — sin esto, el botón de micrófono se quedaba oculto
+    // toda la sesión aunque la voz ya estuviera disponible de verdad.
+    payload = payload || {};
+    voiceEnabled = !!payload.voiceEnabled;
+    wakeWordEnabled = !!payload.wakeWordEnabled;
+    el.micBtn.hidden = !wakeWordEnabled;
+    el.hint.textContent = hintFor(currentState());
   }
 
   function setListeningMode(enabled) {
