@@ -1396,3 +1396,258 @@ body.state-error {
   margin-right: auto;
 }
 .modal-btn.cancel:hover { border-color: var(--danger); color: var(--danger); }
+
+/* ====================================================================== */
+/* Knowledge Galaxy (Fase 3)                                              */
+/* Sección principal, no una demo: usa las mismas variables de tema que    */
+/* el resto de la UI para que no se sienta un panel pegado aparte.        */
+/* ====================================================================== */
+
+.galaxy-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px 20px 18px;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.galaxy-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.galaxy-search-wrap {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+#galaxySearch {
+  width: 100%;
+  padding: 9px 13px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  background: rgba(6, 12, 20, 0.85);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+#galaxySearch:focus { border-color: var(--accent); }
+
+.galaxy-results {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 300px;
+  overflow-y: auto;
+  background: rgba(8, 14, 24, 0.97);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.galaxy-results.hidden { display: none; }
+
+.galaxy-result {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-left: 3px solid var(--node-color, var(--accent));
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.galaxy-result:hover { background: rgba(41, 224, 255, 0.09); }
+.galaxy-result-type { color: var(--text-dim); font-size: 11px; }
+
+.galaxy-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.galaxy-btn {
+  padding: 8px 13px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-soft);
+  background: rgba(41, 224, 255, 0.13);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.galaxy-btn:hover { background: rgba(41, 224, 255, 0.22); }
+
+.galaxy-btn.ghost {
+  background: transparent;
+  border-color: var(--panel-border);
+  color: var(--text-dim);
+}
+
+.galaxy-btn.ghost:hover { color: var(--text); border-color: var(--accent-soft); }
+.galaxy-btn.ghost.active { color: var(--accent); border-color: var(--accent-soft); }
+
+.galaxy-filters { display: flex; gap: 7px; flex-wrap: wrap; }
+
+.galaxy-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 150, 180, 0.3);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.galaxy-chip:hover { color: var(--text); }
+
+/* Un filtro activo se pinta del color de su tipo: el mismo código de color
+   que usan los nodos en el canvas, para que la relación sea obvia. */
+.galaxy-chip.active {
+  color: var(--chip-color, var(--accent));
+  border-color: var(--chip-color, var(--accent));
+  background: color-mix(in srgb, var(--chip-color, var(--accent)) 14%, transparent);
+}
+
+.galaxy-focus-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 13px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-soft);
+  background: rgba(41, 224, 255, 0.08);
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.galaxy-focus-bar.hidden { display: none; }
+
+.galaxy-main {
+  display: flex;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.galaxy-canvas-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border);
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #0a1420 0%, #05070b 100%);
+}
+
+#galaxyCanvas { display: block; cursor: grab; }
+#galaxyCanvas:active { cursor: grabbing; }
+
+.galaxy-legend,
+.galaxy-stats {
+  position: absolute;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(5, 9, 16, 0.78);
+  color: var(--text-dim);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.galaxy-legend { bottom: 10px; left: 10px; max-width: 78%; }
+.galaxy-stats { top: 10px; right: 10px; color: var(--accent); }
+
+.galaxy-inspector {
+  flex: 0 0 320px;
+  overflow-y: auto;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+}
+
+.galaxy-node-header {
+  border-left: 3px solid var(--node-color, var(--accent));
+  padding-left: 10px;
+  margin-bottom: 12px;
+}
+
+.galaxy-node-title { font-size: 15px; font-weight: 600; color: var(--text); }
+.galaxy-node-type { font-size: 11.5px; color: var(--node-color, var(--accent)); margin-top: 2px; }
+
+.galaxy-node-summary {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.galaxy-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(120, 150, 180, 0.16);
+  border-bottom: 1px solid rgba(120, 150, 180, 0.16);
+  margin-bottom: 12px;
+}
+
+.galaxy-meta-row { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; }
+.galaxy-meta-label { color: var(--text-dim); flex: 0 0 auto; }
+.galaxy-meta-value { color: var(--text); text-align: right; word-break: break-word; }
+.galaxy-meta-row.tone-warn .galaxy-meta-value { color: var(--warn); }
+
+.galaxy-relations { margin-bottom: 12px; }
+
+.galaxy-relations h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.galaxy-relation {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  margin-bottom: 3px;
+  background: transparent;
+  border: none;
+  border-left: 2px solid var(--node-color, var(--accent));
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.galaxy-relation:hover { background: rgba(41, 224, 255, 0.09); }
+.galaxy-relation-verb { color: var(--text-dim); font-size: 11px; flex: 0 0 auto; }
+.galaxy-relation-target { word-break: break-word; }
+
+.galaxy-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 14px; }
+.galaxy-actions .galaxy-btn { width: 100%; }
+
+/* En ventanas angostas el inspector pasa abajo en vez de comerse el canvas:
+   una galaxia de 200px de ancho no comunica nada. */
+@media (max-width: 1080px) {
+  .galaxy-main { flex-direction: column; }
+  .galaxy-inspector { flex: 0 0 auto; max-height: 250px; }
+}

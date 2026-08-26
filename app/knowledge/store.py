@@ -15,6 +15,7 @@ La decisión es del usuario (sección 24 de la especificación).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable
@@ -31,6 +32,42 @@ from app.knowledge.schema import (
 )
 
 log = get_logger("knowledge_store")
+
+#: Léxico de tecnologías para detección de conflictos semánticos.
+#: Reutiliza el mismo que usa el extractor de entidades.
+_TECHNOLOGY_LEXICON_lower: set[str] | None = None
+
+
+def _get_tech_lexicon() -> set[str]:
+    """Carga el léxico de tecnologías una sola vez (lazy)."""
+    global _TECHNOLOGY_LEXICON_lower  # noqa: PLW0603
+    if _TECHNOLOGY_LEXICON_lower is None:
+        from app.knowledge.extraction import TECHNOLOGY_LEXICON
+        _TECHNOLOGY_LEXICON_lower = {t.lower() for t in TECHNOLOGY_LEXICON}
+    return _TECHNOLOGY_LEXICON_lower
+
+
+#: Palabras de acción que indican un cambio de dirección.
+_ACTION_VERBS = frozenset({
+    "usamos", "usa", "utilizamos", "utiliza", "corre", "está", "hecho",
+    "construido", "escrito", "migramos", "migró", "cambiamos", "cambió",
+    "elegimos", "eligio", "optamos", "optó", "usaremos", "usará",
+    "vamos a usar", "will use", "migrated to", "switched to", "using",
+    "built with", "written in", "runs on", "uses",
+})
+
+
+def _extract_key_terms(text: str) -> set[str]:
+    """Extrae términos clave (tecnologías) de un texto.
+
+    Solo devuelve tecnologías del léxico conocido. Un término que no está
+    en el léxico no se extrae: esto evita que "el sistema usa mucha memoria"
+    cree un término "memoria" que después cause un falso conflicto con
+    "almacenamos en memoria".
+    """
+    lexicon = _get_tech_lexicon()
+    palabras = re.findall(r"[\wáéíóúñÁÉÍÓÚÑ#+.]+", text.lower())
+    return {p for p in palabras if p in lexicon}
 
 
 class KnowledgeStore:
@@ -142,9 +179,17 @@ class KnowledgeStore:
         """`ConflictReport` si ya existe un nodo del mismo sujeto con
         contenido distinto; `None` si es nuevo o dice lo mismo.
 
-        Comparación conservadora: contenido normalizado por espacios y
-        mayúsculas. Prefiere un falso negativo (dos redacciones distintas de
-        lo mismo pasan como iguales) antes que molestar al usuario con un
+        Dos capas de detección, de conservadora a agresiva:
+
+        1. **Igualdad exacta normalizada** — detecta dos redacciones distintas
+           de lo mismo sin false positives.
+        2. **Contradicción semántica por términos clave** — detecta cuando dos
+           textos hablan del mismo sujeto pero mencionan tecnologías,
+           decisiones o acciones incompatibles (ej: "usamos PostgreSQL" vs
+           "migramos a MongoDB"). Usa solamente entidades del léxico de
+           tecnologías del extractor, no un clasificador improvisado.
+
+        Prefiere un falso negativo antes que molestar al usuario con un
         conflicto inventado."""
         existentes = self.find_by_key(incoming.entity_type, incoming.name)
         for existente in existentes:
@@ -152,7 +197,40 @@ class KnowledgeStore:
                 continue
             if self._normalizar(existente.content) != self._normalizar(incoming.content):
                 return ConflictReport(existing=existente, incoming=incoming)
+            if self._semantic_conflict(existente.content, incoming.content):
+                return ConflictReport(existing=existente, incoming=incoming)
         return None
+
+    @staticmethod
+    def _semantic_conflict(text_a: str, text_b: str) -> bool:
+        """Detecta contradicciones semánticas entre dos textos del mismo sujeto.
+
+        Extrae términos de tecnología (patrón de mayúsculas + léxico conocido)
+        y verifica si ambos textos mencionan tecnologías distintas para el
+        mismo rol. Un solo término compartido o ambos vacíos no es conflicto;
+        tecnologías distintas en ambos lados SÍ lo es.
+
+        Ejemplos que detecta:
+        - "usamos PostgreSQL" vs "migramos a MongoDB" → True
+        - "Python como lenguaje principal" → "Python sigue siendo principal" → False
+        - "Django para el backend" vs "usamos FastAPI" → True
+        """
+        if not text_a or not text_b:
+            return False
+
+        terms_a = _extract_key_terms(text_a)
+        terms_b = _extract_key_terms(text_b)
+
+        if not terms_a or not terms_b:
+            return False
+
+        shared = terms_a & terms_b
+        if shared:
+            return False
+
+        unique_a = terms_a - terms_b
+        unique_b = terms_b - terms_a
+        return len(unique_a) > 0 and len(unique_b) > 0
 
     # --- relaciones ----------------------------------------------------
 

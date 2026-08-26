@@ -92,8 +92,28 @@ class IngestDocumentTool(Tool):
             reporte = await asyncio.to_thread(
                 self._services.pipeline.ingest_directory, ruta, recursive=recursivo, force=forzar
             )
+            # Second Brain (Fase 2): enriquecer cada documento ingerido con
+            # extracción LLM si está disponible. Los documentos fallidos o
+            # saltados se omiten.
+            llm_stats = {"entities": 0, "relations": 0}
+            if self._services.llm_extractor is not None:
+                for resultado in reporte.ingested:
+                    # Re-parseamos el documento para obtener el SourceDocument
+                    # completo (necesario para la extracción LLM).
+                    try:
+                        from app.knowledge.parsers import ParserRegistry
+                        parsers = ParserRegistry()
+                        doc = parsers.parse(Path(resultado.locator))
+                        enhance = await self._services.pipeline.enhance_document_with_llm(doc)
+                        llm_stats["entities"] += enhance["entities"]
+                        llm_stats["relations"] += enhance["relations"]
+                    except Exception:  # noqa: BLE001
+                        pass  # La extracción LLM es best-effort
+
             detalle = "\n".join(r.summary() for r in reporte.results[:40])
             resumen = f"{reporte.summary()}\n\n{detalle}"
+            if llm_stats["entities"] > 0:
+                resumen += f"\n\nExtracción LLM: +{llm_stats['entities']} entidades, +{llm_stats['relations']} relaciones"
             # Un lote con TODOS los archivos fallidos es un fallo real, no un
             # éxito parcial: decir "listo" ahí sería exactamente el tipo de
             # reporte sin respaldo que el proyecto prohíbe.
@@ -110,6 +130,22 @@ class IngestDocumentTool(Tool):
         if not resultado.ok:
             return ToolResult(success=False, error=resultado.error)
 
+        # Second Brain (Fase 2): enriquecer con extracción LLM si disponible.
+        llm_msg = ""
+        if self._services.llm_extractor is not None and resultado.chunks > 0:
+            try:
+                from app.knowledge.parsers import ParserRegistry
+                parsers = ParserRegistry()
+                doc = parsers.parse(ruta)
+                enhance = await self._services.pipeline.enhance_document_with_llm(doc)
+                if enhance["entities"] > 0:
+                    llm_msg = (
+                        f"\n\nExtracción LLM: +{enhance['entities']} entidades, "
+                        f"+{enhance['relations']} relaciones"
+                    )
+            except Exception:  # noqa: BLE001
+                pass  # La extracción LLM es best-effort
+
         aviso = ""
         if resultado.chunks and not resultado.embedded:
             aviso = (
@@ -117,7 +153,7 @@ class IngestDocumentTool(Tool):
                 "Para búsqueda semántica: MEMORY_SEMANTIC_ENABLED=true y "
                 "pip install sentence-transformers"
             )
-        return ToolResult(success=True, output=self._truncate(resultado.summary() + aviso))
+        return ToolResult(success=True, output=self._truncate(resultado.summary() + aviso + llm_msg))
 
     @staticmethod
     def _truncate(texto: str) -> str:

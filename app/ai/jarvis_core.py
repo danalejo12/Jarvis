@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from app.ai.context import ConversationContext
 from app.ai.conversation_validator import ConversationValidationError, sanitize_messages, validate_messages
@@ -12,6 +12,9 @@ from app.interfaces.llm_provider import LLMProvider, Message, ToolCall, ToolResu
 from app.interfaces.tool import Tool
 from app.security.permissions import PermissionManager
 from app.tools.router import ToolRouter
+
+if TYPE_CHECKING:
+    from app.knowledge.rag import CitationManager, Retriever
 
 MAX_TOOL_ITERATIONS = 8
 
@@ -61,12 +64,18 @@ class JarvisCore:
         *,
         headroom_enabled: bool = False,
         model_name: str = "gpt-4o",
+        retriever: "Retriever | None" = None,
+        citations: "CitationManager | None" = None,
+        rag_top_k: int = 5,
     ) -> None:
         self._provider = provider
         self._context = context
         self._permissions = permission_manager
         self._headroom_enabled = headroom_enabled
         self._model_name = model_name
+        self._retriever = retriever
+        self._citations = citations
+        self._rag_top_k = rag_top_k
         # Fase 2 (Tool Infrastructure): la orquestación de ejecución de
         # tools (validación, permisos, confirmación, auditoría, hooks) vive
         # en ToolRouter — JarvisCore solo lo arma y le reenvía sus propios
@@ -115,7 +124,27 @@ class JarvisCore:
         self._context.clear()
 
     async def think(self, user_input: str) -> str:
-        self._context.add_user_message(user_input)
+        # Second Brain (Fase 2 RAG): antes de enviar al LLM, recuperar
+        # evidencia relevante de la memoria del usuario. Si hay retriever
+        # configurado y evidencia disponible, se inyecta como contexto en el
+        # mensaje — el LLM recibe la información como si el usuario se la
+        # hubiera dado, sin saber que vino de la memoria. Si no hay evidencia
+        # (o no hay retriever), el LLM responde de conocimiento general.
+        rag_context = ""
+        if self._retriever is not None and self._citations is not None:
+            from app.knowledge.rag_integration import build_rag_context, inject_context
+
+            rag_context, evidence_set = build_rag_context(
+                self._retriever, self._citations, user_input, top_k=self._rag_top_k,
+            )
+            if rag_context:
+                log.info(
+                    "[RAG] %d evidencias recuperadas para '%s' (confianza: %.0f%%)",
+                    len(evidence_set.evidences), user_input[:50], evidence_set.confidence * 100,
+                )
+
+        effective_input = inject_context(user_input, rag_context) if rag_context else user_input
+        self._context.add_user_message(effective_input)
 
         for _ in range(MAX_TOOL_ITERATIONS):
             messages = self._safe_messages()

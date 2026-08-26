@@ -27,7 +27,9 @@ from app.core.startup_service import StartupService
 from app.core.config import Settings
 from app.core.logging_setup import get_logger
 from app.interfaces.stt_provider import SpeechToTextProvider
+from app.knowledge.galaxy import GalaxyBuilder
 from app.interfaces.tts_provider import TextToSpeechProvider
+from app.knowledge.services import KnowledgeServices
 from app.memory.vault import ObsidianVault
 from app.security.file_policy import FileAccessPolicy
 from app.ui.gui_confirmation import GuiConfirmationProvider
@@ -141,6 +143,7 @@ class JarvisWindow:
         agent_runtime: AgentRuntime | None = None,
         start_hidden: bool = False,
         startup_service: StartupService | None = None,
+        knowledge: KnowledgeServices | None = None,
     ) -> None:
         self._controller = controller
         self._controller.on_toggle_listening_mode = self.toggle_listening
@@ -208,6 +211,11 @@ class JarvisWindow:
         # ver `configurar_inicio_automatico`) pasan ambos por acá, nunca por
         # `app.core.autostart`/el registro directamente.
         self._startup_service = startup_service or StartupService()
+        # Knowledge Galaxy (Fase 3). Opcional, igual que `vault`/`settings`:
+        # sin capa de conocimiento el panel se muestra vacío y explica por
+        # qué, en vez de que la ventana entera se niegue a arrancar.
+        self._knowledge = knowledge
+        self._galaxy = GalaxyBuilder(knowledge.graph) if knowledge is not None else None
         # Fase E (Desktop Access): "iniciar en segundo plano" — si está
         # activo, la ventana se queda oculta incluso después de cargar
         # (tray + servicios arrancan igual) hasta que el usuario la pide
@@ -1100,6 +1108,67 @@ class JarvisWindow:
             log.warning("ui_state.json corrupto, se ignora.", exc_info=True)
             return {}
 
+    # --- Knowledge Galaxy (Fase 3) --------------------------------------
+
+    def get_galaxy(self, filters: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Snapshot del grafo para la vista 3D.
+
+        Sin capa de conocimiento devuelve un payload vacío **explicando por
+        qué**: una galaxia en blanco sin motivo se lee como un bug, y el
+        usuario no tiene forma de saber que le falta ingerir documentos."""
+        if self._galaxy is None:
+            return {
+                "nodes": [], "edges": [],
+                "stats": {"shown": 0, "totalNodes": 0, "totalEdges": 0,
+                          "shownEdges": 0, "clusters": 0, "truncated": False, "hidden": 0},
+                "filters": {}, "availableTypes": [], "empty": True,
+                "unavailable": "La capa de conocimiento no está disponible en esta sesión.",
+            }
+
+        opciones = filters or {}
+        try:
+            snapshot = self._galaxy.build(
+                entity_types=opciones.get("types") or None,
+                query=str(opciones.get("query", "") or ""),
+                focus_id=str(opciones.get("focusId", "") or ""),
+                depth=int(opciones.get("depth", 2) or 2),
+                min_confidence=float(opciones.get("minConfidence", 0.0) or 0.0),
+                max_nodes=int(opciones.get("maxNodes", 300) or 300),
+            )
+        except (TypeError, ValueError) as exc:
+            # La vista puede mandar un filtro viejo tras un cambio de
+            # esquema: eso devuelve un error legible, no tumba el panel.
+            log.warning("Filtros de galaxia inválidos: %s", exc)
+            return {"nodes": [], "edges": [], "stats": {}, "filters": {},
+                    "availableTypes": [], "empty": True, "error": f"Filtros inválidos: {exc}"}
+
+        payload = snapshot.to_dict()
+        if snapshot.is_empty and not self._knowledge_has_content():
+            payload["hint"] = (
+                "Todavía no hay nada en el grafo. Pedile a JARVIS que ingiera "
+                "un documento o una carpeta para empezar a poblarlo."
+            )
+        return payload
+
+    def get_galaxy_node(self, node_id: str) -> dict[str, Any] | None:
+        if self._galaxy is None:
+            return None
+        return self._galaxy.node_detail(str(node_id))
+
+    def search_galaxy(self, query: str) -> list[dict[str, Any]]:
+        if self._galaxy is None:
+            return []
+        return self._galaxy.search(str(query))
+
+    def _knowledge_has_content(self) -> bool:
+        if self._knowledge is None:
+            return False
+        try:
+            return self._knowledge.graph.count_nodes() > 0
+        except Exception:  # noqa: BLE001 — el panel nunca debe caerse por una consulta de estado
+            log.debug("No se pudo consultar el tamaño del grafo.", exc_info=True)
+            return False
+
     def mark_autostart_prompted(self) -> None:
         """Llamado desde la UI apenas el usuario responde (Sí o Ahora no) al
         prompt de autostart del primer arranque — se persiste la respuesta
@@ -1177,6 +1246,15 @@ class _Api:
 
     def mark_autostart_prompted(self) -> None:
         self._window.mark_autostart_prompted()
+
+    def get_galaxy(self, filters: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._window.get_galaxy(filters)
+
+    def get_galaxy_node(self, node_id: str) -> dict[str, Any] | None:
+        return self._window.get_galaxy_node(node_id)
+
+    def search_galaxy(self, query: str) -> list[dict[str, Any]]:
+        return self._window.search_galaxy(query)
 
     def start_task(self, description: str) -> dict[str, Any]:
         return self._window.start_task(description)

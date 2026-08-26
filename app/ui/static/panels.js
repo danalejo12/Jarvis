@@ -650,6 +650,12 @@
       setInterval(refreshSystemStatus, 5000);
     },
     onShow(panel) {
+      // La galaxia arranca y detiene su propio loop de animación: fuera del
+      // panel visible no debe consumir CPU (Fase 3).
+      if (window.jarvisGalaxy) {
+        if (panel === "galaxy") window.jarvisGalaxy.onShow();
+        else window.jarvisGalaxy.onHide();
+      }
       if (panel === "home") refreshHome();
       if (panel === "memory") refreshMemory();
       if (panel === "tools") refreshTools();

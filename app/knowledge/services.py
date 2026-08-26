@@ -16,7 +16,7 @@ from app.core.logging_setup import get_logger
 from app.database.db import init_db
 from app.knowledge.chunking import Chunker
 from app.knowledge.embeddings import EmbeddingProvider, build_embedding_provider
-from app.knowledge.extraction import RuleBasedExtractor
+from app.knowledge.extraction import EntityExtractor, RuleBasedExtractor
 from app.knowledge.ingestion import IngestionPipeline
 from app.knowledge.rag import CitationManager, Retriever
 from app.knowledge.schema import EntityType
@@ -41,6 +41,7 @@ class KnowledgeServices:
     memory: MemoryEngine
     projects: ProjectMemory
     embeddings: EmbeddingProvider
+    llm_extractor: EntityExtractor | None = None
 
     @property
     def vector_search_available(self) -> bool:
@@ -60,13 +61,19 @@ class KnowledgeServices:
 
 
 def build_knowledge_services(
-    settings: Settings, vault: ObsidianVault, event_bus: Any | None = None
+    settings: Settings, vault: ObsidianVault, event_bus: Any | None = None,
+    llm_provider: Any | None = None,
 ) -> KnowledgeServices:
     """Construye la capa de conocimiento desde la configuración.
 
     `init_db()` es idempotente y se llama acá para que cualquier camino de
     arranque —GUI, consola, automatización, tarea de agente— encuentre las
     tablas creadas sin depender de que alguien haya pasado por `main()`.
+
+    `llm_provider` es opcional: si se pasa, se crea un `LLMEntityExtractor`
+    que enriquece la extracción de entidades con el LLM para documentos
+    nuevos. Sin provider, solo se usa el extractor rule-based (que no
+    necesita red ni costo).
     """
     init_db(settings.database_path)
 
@@ -93,12 +100,20 @@ def build_knowledge_services(
         extra_entities={nombre: EntityType.PROJECT for nombre in projects.list_projects()}
     )
 
+    # Second Brain (Fase 2 — Extracción LLM): si hay un proveedor LLM
+    # disponible, se crea un extractor LLM que complementa al rule-based.
+    llm_extractor = None
+    if llm_provider is not None:
+        from app.knowledge.extraction import LLMEntityExtractor
+        llm_extractor = LLMEntityExtractor(llm_provider)
+
     pipeline = IngestionPipeline(
         vectors,
         graph,
         chunker=Chunker(),
         embeddings=embeddings,
         extractor=extractor,
+        llm_extractor=llm_extractor,
         event_bus=event_bus,
     )
     retriever = Retriever(vectors, graph, embeddings=embeddings, memory_engine=memory)
@@ -112,4 +127,5 @@ def build_knowledge_services(
         memory=memory,
         projects=projects,
         embeddings=embeddings,
+        llm_extractor=llm_extractor,
     )

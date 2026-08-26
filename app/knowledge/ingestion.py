@@ -163,6 +163,7 @@ class IngestionPipeline:
         chunker: Chunker | None = None,
         embeddings: EmbeddingProvider | None = None,
         extractor: EntityExtractor | None = None,
+        llm_extractor: EntityExtractor | None = None,
         event_bus: Any | None = None,
     ) -> None:
         self._vectors = vector_store
@@ -171,7 +172,17 @@ class IngestionPipeline:
         self._chunker = chunker or Chunker()
         self._embeddings = embeddings or NullEmbeddingProvider()
         self._extractor = extractor or RuleBasedExtractor()
+        self._llm_extractor = llm_extractor
         self._events = event_bus
+
+    def set_llm_extractor(self, extractor: EntityExtractor | None) -> None:
+        """Conecta el extractor LLM después de la construcción inicial.
+
+        Útil cuando el proveedor LLM se construye después del pipeline
+        (el caso típico: knowledge services se arma antes del provider
+        porque el system prompt necesita el contexto de proyectos).
+        """
+        self._llm_extractor = extractor
 
     @property
     def embeddings_available(self) -> bool:
@@ -256,6 +267,41 @@ class IngestionPipeline:
         )
         log.info("[Ingestion] %s", resultado.summary())
         return resultado
+
+    async def enhance_document_with_llm(self, document: SourceDocument) -> dict[str, int]:
+        """Enriquece un documento ya ingerido con extracción LLM.
+
+        Ejecuta el `LLMEntityExtractor` (si está configurado) sobre el
+        texto del documento y materializa las entidades y relaciones
+        adicionales en el grafo. Esto es asíncrono porque habla con un
+        proveedor de LLM remoto.
+
+        Devuelve un dict con las estadísticas de la extracción LLM:
+        `{"entities": N, "relations": N}`. Si no hay extractor LLM
+        configurado o falla, devuelve ceros — la ingestión base ya está hecha.
+        """
+        if self._llm_extractor is None:
+            return {"entities": 0, "relations": 0}
+
+        from app.knowledge.extraction import LLMEntityExtractor
+
+        if not isinstance(self._llm_extractor, LLMEntityExtractor):
+            return {"entities": 0, "relations": 0}
+
+        extraccion_llm = await self._llm_extractor.extract_async(
+            document.text, document.provenance
+        )
+        if extraccion_llm.is_empty:
+            return {"entities": 0, "relations": 0}
+
+        nodos = self._materialize_entities(document, extraccion_llm)
+        relaciones = self._materialize_relations(document, extraccion_llm, nodos)
+
+        log.info(
+            "[Ingestion] LLM extracción: %d entidades, %d relaciones adicionales para '%s'",
+            len(nodos), relaciones, document.title,
+        )
+        return {"entities": len(nodos), "relations": relaciones}
 
     def ingest_directory(
         self,

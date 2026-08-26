@@ -22,7 +22,7 @@ from app.core.single_instance import SingleInstanceGuard
 from app.database.db import init_db
 from app.interfaces.stt_provider import SpeechToTextProvider
 from app.interfaces.tts_provider import TextToSpeechProvider
-from app.knowledge.services import build_knowledge_services
+from app.knowledge.services import KnowledgeServices, build_knowledge_services
 from app.memory.projects import ProjectMemory
 from app.memory.vault import ObsidianVault
 from app.security.confirmation import AutoDenyConfirmationProvider
@@ -185,6 +185,7 @@ def _build_jarvis_core(
     voice_status: Callable[[], bool] | None = None,
     gui_status: Callable[[], bool] | None = None,
     current_task: Callable[[], dict[str, Any] | None] | None = None,
+    knowledge: "KnowledgeServices | None" = None,
 ) -> JarvisCore:
     # Second Brain (Fases 1 y 2): una sola construcción de la capa de
     # conocimiento por core — grafo, vectores, ingestión, RAG y memoria de
@@ -193,7 +194,11 @@ def _build_jarvis_core(
     # tablas existan en cualquier camino de arranque, incluidas las
     # automatizaciones y las tareas de agente, que construyen su propio core
     # sin pasar por `main()`.
-    knowledge = build_knowledge_services(settings, vault, event_bus=event_bus)
+    # `knowledge` se recibe ya construida cuando el llamador la necesita
+    # para algo más (la GUI la usa también para la Knowledge Galaxy): así
+    # hay UNA sola instancia por sesión, no dos que compiten por la misma
+    # base.
+    knowledge = knowledge or build_knowledge_services(settings, vault, event_bus=event_bus)
     provider = _build_model_router(settings, vault, knowledge.projects)
     context = ConversationContext(settings.database_path)
     file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
@@ -387,8 +392,11 @@ def _run_gui(
     # empiecen a devolver el estado real de la GUI apenas `window` se arme
     # más abajo, sin reestructurar el orden de construcción existente.
     gui_holder: dict[str, Any] = {"window": None}
+    # Fase 3 (Knowledge Galaxy): una sola capa de conocimiento compartida
+    # entre el core (tools de memoria) y la ventana (panel de la galaxia).
+    knowledge = build_knowledge_services(settings, vault, event_bus=bus)
     core = _build_jarvis_core(
-        settings, vault, confirmation=confirmation, event_bus=bus,
+        settings, vault, confirmation=confirmation, event_bus=bus, knowledge=knowledge,
         voice_status=lambda: stt is not None and tts is not None,
         gui_status=lambda: gui_holder["window"] is not None,
         current_task=lambda: gui_holder["window"].get_current_task() if gui_holder["window"] is not None else None,
@@ -441,6 +449,7 @@ def _run_gui(
         minimize_to_tray=settings.minimize_to_tray,
         global_hotkey=settings.global_hotkey,
         start_hidden=start_hidden,
+        knowledge=knowledge,
     )
     gui_holder["window"] = window
     try:

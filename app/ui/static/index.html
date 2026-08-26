@@ -51,6 +51,7 @@
       <button class="nav-item" data-panel="terminal"><span class="nav-icon">⌘</span><span>Terminal</span></button>
       <button class="nav-item" data-panel="files"><span class="nav-icon">🗎</span><span>Files</span></button>
       <button class="nav-item" data-panel="memory"><span class="nav-icon">🗂</span><span>Memory</span></button>
+      <button class="nav-item" data-panel="galaxy"><span class="nav-icon">✦</span><span>Galaxy</span></button>
       <button class="nav-item" data-panel="automations"><span class="nav-icon">⏱</span><span>Automation</span></button>
       <button class="nav-item" data-panel="status"><span class="nav-icon">📡</span><span>System</span></button>
       <button class="nav-item" data-panel="config"><span class="nav-icon">⚙</span><span>Settings</span></button>
@@ -182,6 +183,41 @@
       </div>
     </section>
 
+    <section class="view" id="view-galaxy" data-view="galaxy">
+      <div class="galaxy-page">
+        <div class="galaxy-toolbar">
+          <div class="galaxy-search-wrap">
+            <input id="galaxySearch" type="text" placeholder="Buscar en el grafo…" autocomplete="off" />
+            <div class="galaxy-results hidden" id="galaxyResults"></div>
+          </div>
+          <div class="galaxy-controls">
+            <button class="galaxy-btn ghost" id="galaxyAutoRotate">Rotación: ON</button>
+            <button class="galaxy-btn ghost" id="galaxyReset">Centrar vista</button>
+            <button class="galaxy-btn ghost" id="galaxyReload">Recargar</button>
+          </div>
+        </div>
+
+        <div class="galaxy-filters" id="galaxyFilters"></div>
+
+        <div class="galaxy-focus-bar hidden" id="galaxyFocusBar">
+          <span>Vista enfocada en un nodo y su vecindad.</span>
+          <button class="galaxy-btn ghost" id="galaxyClearFocus">Ver todo el grafo</button>
+        </div>
+
+        <div class="galaxy-main">
+          <div class="galaxy-canvas-wrap">
+            <canvas id="galaxyCanvas"></canvas>
+            <div class="galaxy-legend">
+              Arrastrar: rotar · Shift+arrastrar: desplazar · Rueda: zoom ·
+              Clic: inspeccionar · Doble clic: enfocar · Esc: salir
+            </div>
+            <div class="galaxy-stats" id="galaxyStats">Cargando…</div>
+          </div>
+          <aside class="galaxy-inspector" id="galaxyInspector"></aside>
+        </div>
+      </div>
+    </section>
+
     <section class="view" id="view-tools" data-view="tools">
       <div class="panel-page">
         <h2>Herramientas</h2>
@@ -277,5 +313,6 @@
 
   <script src="app.js"></script>
   <script src="panels.js"></script>
+  <script src="galaxy.js"></script>
 </body>
 </html>
