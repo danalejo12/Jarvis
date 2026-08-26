@@ -34,6 +34,14 @@ class ConversationContext:
     def add_tool_results(self, results: list[ToolResult]) -> None:
         self._append(Message(role="user", tool_results=results))
 
+    def clear(self) -> None:
+        """Vacía el historial en memoria que se le manda al LLM (Fase E:
+        "Nueva conversación" desde la bandeja). No borra los registros ya
+        persistidos en `conversations` — esa tabla es auditoría, no el
+        contexto activo, y una nueva conversación no debería reescribir
+        historia real."""
+        self._messages = []
+
     def _append(self, message: Message) -> None:
         self._messages.append(message)
         if len(self._messages) > self._max_messages:

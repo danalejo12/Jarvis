@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -93,3 +97,59 @@ AGENT_SPECS: dict[str, AgentSpec] = {
         ),
     ),
 }
+
+
+def load_custom_agents(vault_path: Path) -> dict[str, AgentSpec]:
+    """Carga agentes custom desde archivos YAML en el vault.
+
+    Busca en `Sistema/Agentes/` notas con frontmatter:
+      - id, name, description, tool_names (lista de strings)
+    El contenido de la nota se usa como system_prompt.
+    """
+    agentes_dir = vault_path / "Sistema" / "Agentes"
+    if not agentes_dir.is_dir():
+        return {}
+
+    from app.memory.vault import ObsidianVault, _FRONTMATTER_PATTERN
+    import yaml
+
+    vault = ObsidianVault(vault_path)
+    custom: dict[str, AgentSpec] = {}
+
+    for nota_path in sorted(agentes_dir.glob("*.md")):
+        try:
+            texto = nota_path.read_text(encoding="utf-8")
+            match = _FRONTMATTER_PATTERN.match(texto)
+            if not match:
+                continue
+            metadata = yaml.safe_load(match.group(1)) or {}
+            system_prompt = match.group(2).strip()
+
+            agent_id = metadata.get("id", nota_path.stem)
+            name = metadata.get("name", agent_id)
+            description = metadata.get("description", "")
+            tool_names_raw = metadata.get("tool_names", [])
+            tool_names = frozenset(tool_names_raw) if isinstance(tool_names_raw, list) else frozenset()
+
+            spec = AgentSpec(
+                id=agent_id,
+                name=name,
+                description=description,
+                system_prompt=system_prompt,
+                tool_names=tool_names,
+            )
+            custom[agent_id] = spec
+            log.info("[Agents] Agente custom cargado: %s", agent_id)
+        except Exception as exc:
+            log.warning("[Agents] Error cargando %s: %s", nota_path.name, exc)
+
+    return custom
+
+
+def get_all_agent_specs(vault_path: Path | None = None) -> dict[str, AgentSpec]:
+    """Devuelve todos los agentes: los built-in + los custom del vault."""
+    all_agents = dict(AGENT_SPECS)
+    if vault_path is not None:
+        custom = load_custom_agents(vault_path)
+        all_agents.update(custom)
+    return all_agents

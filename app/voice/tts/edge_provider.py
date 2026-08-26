@@ -104,7 +104,14 @@ class EdgeTTSProvider(TextToSpeechProvider):
                     time.sleep(delay)
                 on_word(word)
             last_offset, last_duration, _ = boundaries[-1]
-            remaining = (start + last_offset + last_duration) - time.monotonic()
+            # `last_duration` es solo la duración nominal de la ÚLTIMA
+            # palabra según edge-tts — no incluye la cola real de audio
+            # (decaimiento de la pronunciación, pausa de cierre de frase),
+            # así que cerrar el dispositivo apenas se cumple ese tiempo
+            # corta el final de la oración (verificado en vivo). Colchón
+            # fijo para dejar terminar el audio real antes de `close`.
+            _TRAILING_PAD_SECONDS = 0.4
+            remaining = (start + last_offset + last_duration + _TRAILING_PAD_SECONDS) - time.monotonic()
             if remaining > 0:
                 time.sleep(remaining)
         finally:

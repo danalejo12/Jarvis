@@ -38,6 +38,11 @@ posteriores.
 JARVIS/
 │
 ├── app/
+│   ├── application/                   Migración a Desktop Architecture
+│   │   ├── state.py                   JarvisState, StateMachine (única fuente de estado)
+│   │   ├── events.py                  Event, EventBus (síncrono, thread-safe, sin GUI)
+│   │   └── controller.py              ApplicationController: puerta única GUI -> JarvisCore
+│   │
 │   ├── ai/
 │   │   ├── jarvis_core.py             JarvisCore: ciclo LLM + contexto + tool calling
 │   │   ├── context.py                 ConversationContext (historial de sesión)
@@ -728,10 +733,14 @@ loop de asyncio de fondo en `JarvisWindow`.
   `analizar_pantalla`, sin que `JarvisCore` sepa nada de visión) y agrega
   un estado `error` real (antes las excepciones volvían silenciosamente a
   `idle`).
-- **`JarvisCore.on_tool_start`**: callback público opcional, `None` por
-  defecto — mismo patrón que `AutomationEngine.on_result`. Se dispara
-  después de `PermissionManager.authorize()` y antes de `tool.execute()`,
-  así una tool denegada nunca dispara el estado "ejecutando".
+- **`JarvisCore.on_tool_start`/`on_tool_finished`**: callbacks públicos
+  opcionales, `None` por defecto — mismo patrón que
+  `AutomationEngine.on_result`. `on_tool_start` se dispara después de
+  `PermissionManager.authorize()` y antes de `tool.execute()`, así una tool
+  denegada nunca dispara el estado "ejecutando"; `on_tool_finished` se
+  dispara después, con éxito/contenido. Desde la migración a
+  `ApplicationController` (sección 4.18), quien los conecta es el
+  controller, no `JarvisWindow` directamente.
 - **Audio real, no decorativo**:
   - Escucha: `PushToTalkRecorder`/`ContinuousListener` ya calculaban RMS
     para el VAD y lo descartaban — ahora un `on_level` opcional lo expone
@@ -787,6 +796,928 @@ loop de asyncio de fondo en `JarvisWindow`.
   (`ObsidianVault.list_notes`, `list_automations`, el registro estático
   `AGENT_SPECS`, `psutil`) — ninguno inventa datos; lo que no se puede
   obtener honestamente (GPU%) se muestra como `N/A`.
+
+## 4.18 Application Layer — `ApplicationController`/`EventBus`/`StateMachine`
+(`app/application/`) — Migración a Desktop Architecture
+
+Capa de coordinación entre la GUI y el cerebro, agregada para que
+`JarvisWindow` deje de llamar a `JarvisCore`/Voice/Vision directamente y se
+convierta en una capa de presentación pura. No reemplaza nada de lo
+construido en fases anteriores — envuelve `JarvisCore` (que sigue siendo
+el mismo objeto, con su `ConversationContext`, `PermissionManager` y
+`ModelRouter` de siempre) sin duplicar su lógica.
+
+```text
+GUI (JarvisWindow) ──┐
+Bandeja (tray.py) ────┼──► ApplicationController ──► JarvisCore ──► ModelRouter
+Hotkey (hotkey.py) ──┘              │                    │            │
+                                    │                    │      Gemini/Groq/OpenRouter/
+                                    │              PermissionManager    NVIDIA/Ollama/Anthropic
+                                    ▼              (permisos/riesgo/
+                                EventBus            auditoría, sin
+                                    │                cambios)
+                    ┌───────────────┼───────────────┐
+                    ▼               ▼               ▼
+              JarvisWindow    (futuros consumidores: notificaciones nativas,
+              (suscriptor)     un cliente móvil que comparta el mismo bus, etc.)
+```
+
+- **`app/application/state.py` — `JarvisState`/`StateMachine`**: única
+  fuente de verdad del estado (`IDLE`, `LISTENING`, `THINKING`,
+  `EXECUTING_TOOL`, `VISION`, `SPEAKING`, `ERROR`, `OFFLINE`). Las
+  transiciones válidas están explícitas en una tabla (`_ALLOWED`); pedir
+  una transición no permitida lanza `ValueError` en vez de dejar que el
+  estado quede inconsistente. `JarvisWindow` ya no decide ni valida
+  estados — solo traduce el `JarvisState` que le llega a la etiqueta que
+  ya entendía el frontend (`_STATE_MAP`).
+- **`app/application/events.py` — `EventBus`**: bus síncrono, thread-safe
+  (`RLock`), independiente de pywebview/HTML/JS/cualquier toolkit gráfico
+  — se podría reusar tal cual para un cliente distinto (ver Fase 13,
+  sección 7). `publish()` corre los callbacks del tipo de evento más los
+  suscriptos a `"*"`.
+- **`app/application/controller.py` — `ApplicationController`**: puerta
+  única de la GUI hacia JARVIS.
+  - `send_message(text, speak=False)`: orquesta un turno completo —
+    publica `message.user`, transiciona a `THINKING`, llama a
+    `core.think()` (sin duplicar su lógica de tool calling/permisos/
+    auditoría, que sigue intacta dentro de `JarvisCore`), publica
+    `message.assistant`, opcionalmente transiciona a `SPEAKING` y llama al
+    `speak` inyectado (el mismo `TextToSpeechProvider.speak` de siempre,
+    nunca lo llama la GUI por su cuenta), y vuelve a `IDLE`. Un error de
+    `core.think()` transiciona a `ERROR`, publica `message.system` con el
+    texto del error, y re-lanza — el caller (`JarvisWindow`) decide si lo
+    trata como fatal o no, pero el mensaje ya quedó visible sin que el
+    caller tenga que construirlo.
+  - `speak_only(text)`: habla sin pasar por `core.think()` — para
+    utterances que no son turnos reales (el saludo de la wake word, un
+    resultado de automatización). Sigue pasando por el controller
+    (estado + eventos) en vez de que la GUI le hable directo al
+    `TextToSpeechProvider`.
+  - `start_listening()`/`stop_listening()`: transición momentánea mientras
+    se graba una frase — la grabación en sí (push-to-talk, escucha
+    continua) sigue viviendo en `JarvisWindow`/`app/voice/`, es hardware,
+    no negocio.
+  - `confirm_action(request_id)`/`cancel_action(request_id)`: delegan a
+    `resolve(request_id, True/False)` del proveedor de confirmación
+    inyectado (`GuiConfirmationProvider` en producción) — la GUI ya no
+    llama a `confirmation.resolve()` directamente.
+  - `toggle_listening_mode(enabled)`/`open_window()`: para lo que el
+    controller coordina pero no posee (el modo de escucha en segundo
+    plano es un recurso de hardware; mostrar la ventana es un detalle de
+    pywebview) — delegan a callbacks públicos
+    (`on_toggle_listening_mode`/`on_open_window`) que `JarvisWindow`
+    registra sobre sí mismo, mismo patrón de inversión de dependencia que
+    `AutomationEngine.on_result`/`JarvisCore.on_tool_start`. La bandeja y
+    el hotkey global llaman siempre a estos métodos del controller, nunca
+    a `JarvisWindow` directamente.
+  - `get_state()`/`get_provider_status()`: lecturas — la segunda delega a
+    una función inyectada (en producción, `build_provider_status`, Fase 12
+    Definitiva — sección 4.17) para no acoplar este módulo a
+    `app/ui/provider_status.py`.
+  - `core` (propiedad de solo lectura): para los paneles puramente
+    informativos de la GUI (herramientas, memoria, automatizaciones,
+    agentes, estado del sistema) que solo listan datos — `JarvisWindow` ya
+    no guarda una referencia a `JarvisCore` por su cuenta, todo pasa por
+    acá.
+- **`JarvisWindow` como vista pura**: se suscribe a `controller.events`
+  (`state.changed`, `message.user`, `message.assistant`, `message.system`,
+  `message.automation`, `speaking.word`) y traduce cada evento a un
+  `_push()` hacia JS — es la única fuente de cambios de estado/mensajes
+  que le llegan a la UI. Ya no existen `_set_state()`/`_think_and_respond()`
+  como lógica propia de `JarvisWindow`: `_handle_text()` y `_voice_loop()`/
+  `_wake_word_loop()` llaman a `controller.send_message()`/
+  `start_listening()`/`stop_listening()`/`speak_only()` y dejan que los
+  eventos hagan el resto. Lo único que sigue siendo responsabilidad directa
+  de `JarvisWindow` es lo que es genuinamente hardware/UI: grabar audio
+  (recorder de push-to-talk / `ContinuousListener`), el nivel RMS del
+  micrófono (`micLevel`, telemetría cruda que nunca pasa por el
+  controller), la ventana pywebview, el ícono de bandeja, el listener de
+  hotkey.
+- **Estados no cubiertos por la tabla original**: `SPEAKING` es alcanzable
+  también desde `IDLE` (no solo desde `THINKING`) — necesario para
+  `speak_only()`, que habla sin haber "pensado" antes (el saludo de la
+  wake word). Es la única corrección hecha a la tabla de transiciones
+  heredada; el resto se dejó como estaba.
+- **Qué NO se movió a esta capa (a propósito)**: el `ModelRouter` no
+  publica eventos propios (`ProviderChanged`/`ProviderFailed` quedaron
+  fuera de esta migración) — el estado de proveedores se sigue *consultando*
+  bajo demanda (`get_provider_status()`), no empujando eventos, para no
+  tocar `ModelRouter` más de lo estrictamente necesario. La ejecución de
+  tools sigue 100% dentro de `JarvisCore`/`PermissionManager` — el
+  controller solo escucha `on_tool_start`/`on_tool_finished` y los
+  republica, nunca ejecuta ni autoriza nada por su cuenta.
+- Verificado en vivo contra el stack real (sin mocks): un turno completo
+  con el `ModelRouter`/LLM real publicó exactamente
+  `message.user → state.changed(thinking) → thinking.started →
+  message.assistant → state.changed(idle) → thinking.finished`; un pedido
+  que hizo que el LLM real eligiera usar `info_sistema` publicó
+  `tool.started`/`tool.finished` con el nombre y resultado reales, y pasó
+  por `EXECUTING_TOOL` en el `StateMachine`.
+
+## 4.19 Agent Runtime Foundation (`app/agent/`) — primera fase hacia un
+agente de ingeniería autónomo
+
+Capa nueva, por encima de `JarvisCore`, para tareas largas ("implementar
+autenticación") que necesitan ciclo de vida propio — reintentos,
+cancelación real, detección de loops, progreso observable, persistencia —
+algo que un turno de chat (`ApplicationController.send_message`) no
+necesita y no debía cargar. No reemplaza nada de la sección 4.18: sigue
+siendo `JarvisCore.think()` quien resuelve cada intento, con el mismo
+`PermissionManager`/`ModelRouter` de siempre.
+
+- **`TaskStatus`** (`app/agent/task.py`) es una máquina de estados
+  **separada** de `JarvisState` — decisión deliberada: una tarea larga
+  puede seguir `EXECUTING` en segundo plano mientras el usuario chatea
+  normalmente (`JarvisState.IDLE`/`THINKING`), son ejes concurrentes, no
+  el mismo estado. Es *por instancia de `Task`*, no global. Estados:
+  `PENDING, ANALYZING, PLANNING, EXECUTING, TESTING, DEBUGGING,
+  WAITING_CONFIRMATION, VERIFYING, COMPLETED, FAILED, CANCELLED`.
+  **Honestidad de alcance**: `AgentRuntime` hoy solo transiciona por
+  `PENDING → EXECUTING → (WAITING_CONFIRMATION ↔ EXECUTING) →
+  COMPLETED/FAILED/CANCELLED` — `ANALYZING/PLANNING/TESTING/DEBUGGING/
+  VERIFYING` están **preparados en el enum** (listos para cuando existan
+  un Planner/CodeAnalyzer/TestRunner reales) pero ningún código los fija
+  todavía, porque no hay lógica real de análisis/planificación/testing que
+  respalde esas transiciones — fijarlas sin esa lógica sería simular
+  trabajo que no ocurre.
+- **`Task`** (mismo archivo): dataclass mutable con exactamente los campos
+  pedidos (`task_id, description, status, plan, current_step,
+  completed_steps, pending_steps, iterations, tool_calls, errors,
+  files_changed, test_results, model_usage, started_at, updated_at,
+  completed_at, cancellation_requested`). `files_changed` se infiere de
+  verdad (cada `escribir_archivo` exitoso aporta su ruta); `test_results`/
+  `model_usage` quedan siempre vacíos — no existe todavía un
+  `TestRunnerTool` ni un Usage Tracker que los pueda poblar honestamente
+  (`LLMResponse` no tiene ningún campo de tokens/costo hoy).
+- **`TaskStore`** (`app/agent/store.py`): persistencia básica, un JSON por
+  tarea (`data/tasks/{task_id}.json`) — mismo patrón ya usado para
+  `ui_state.json` (Fase 12 Definitiva). Interfaz angosta (`save`/`load`/
+  `list_ids`) para poder migrar a SQLite después sin tocar `AgentRuntime`.
+- **`AgentRuntime`** (`app/agent/runtime.py`): `create_task`/`run_task`/
+  `cancel_task`/`get_task`/`list_tasks`. Cada intento corre sobre un
+  `JarvisCore` **fresco** (`core_factory`, mismo patrón que
+  `_automation_core_factory` en `main.py`) para no contaminar el historial
+  interactivo ni pelear por los callbacks de un único core compartido — a
+  diferencia de las automatizaciones (que usan `AutoDenyConfirmationProvider`
+  porque nadie está mirando), el `core_factory` de una tarea recibe el
+  mismo proveedor de confirmación real de la sesión que la lanzó, así
+  `WAITING_CONFIRMATION` es alcanzable de verdad.
+  - **Reintentos**: hasta `max_retries` intentos ante una excepción de
+    `core.think()`; cada fallo se registra en `task.errors`.
+  - **Timeout**: todo el intento en curso corre bajo
+    `asyncio.wait_for(..., timeout=task_timeout_seconds)`.
+  - **Cancelación real**: `cancel_task()` cancela el `asyncio.Task` real
+    que corre `run_task()` — `CancelledError` se propaga de forma nativa a
+    través de cualquier `await` en curso. Para que llegue hasta un
+    subproceso real, `RunCommandTool.execute()` (`app/tools/terminal.py`)
+    gana un `except asyncio.CancelledError: proceso.kill(); raise` que
+    antes no tenía (solo mataba el proceso en timeout) — verificado en
+    vivo con un proceso de PowerShell real, no mockeado.
+  - **Detección de loops**: dos señales sobre lo ya registrado en la
+    tarea — (1) mismo tool + mismos parámetros + mismo resultado repetido
+    `loop_detection_threshold` veces, (2) mismo mensaje de error repetido
+    en intentos consecutivos. Corta el intento en curso, la tarea pasa a
+    `FAILED`, se publica `task.loop_detected` — no hay replanificación
+    real todavía (Planner es fase futura), así que esto deja la tarea
+    lista para que un humano (o el Planner futuro) la retome, no la
+    reintenta indefinidamente.
+  - **Planner — placeholder explícito**: `_decide_next_step(task, response)`
+    siempre devuelve `None` (tarea completa en un intento) hoy. Es un seam
+    nombrado, no lógica oculta, para cuando exista un Planner real que
+    decida si hace falta encadenar otra instrucción.
+  - **`on_confirmation_pending`/`on_confirmation_resolved`** (nuevos hooks
+    en `JarvisCore`, mismo patrón que `on_tool_start`/`on_tool_finished`):
+    se disparan alrededor de `PermissionManager.authorize()` **solo**
+    cuando `risk_level >= MEDIUM` (para SAFE/LOW, `authorize()` nunca
+    bloquea — dispararlos ahí sería anunciar una espera que no ocurre).
+  - **Eventos** (mismo `EventBus`, namespace `task.*` para no chocar con
+    `state.changed`/`message.*` del chat): `task.created`, `task.started`,
+    `task.state_changed`, `task.tool_started`/`task.tool_finished`,
+    `task.confirmation_pending`/`task.confirmation_resolved`,
+    `task.retrying`, `task.loop_detected`, `task.timeout`,
+    `task.cancelled`, `task.completed`, `task.failed`.
+- **Fuera de esta fase, a propósito**: GitTool/TestRunnerTool/WebSearchTool/
+  DatabaseTool (fase siguiente), un Planner real, AI Gateway/capability
+  matching/cost tracking, cualquier superficie de UI/CLI para lanzar una
+  `Task` (`main.py` no se tocó — `AgentRuntime` queda completo y probado,
+  listo para que una fase futura lo conecte a un botón o comando).
+- Verificado en vivo contra el stack real (sin mocks): una tarea real
+  ("decime el uso de CPU y memoria") hizo que el LLM real eligiera
+  `info_sistema`, publicó la secuencia completa de eventos
+  (`task.created → task.started → task.state_changed(executing) →
+  task.tool_started → task.tool_finished → task.completed`), terminó
+  `COMPLETED`, y se releyó igual desde `TaskStore` tras guardarse en
+  disco. Cancelación real verificada contra una tarea genuinamente
+  colgada (`CancelledError` propagado, estado `CANCELLED`).
+
+## 4.20 Tool Infrastructure — `ToolRouter` (`app/tools/router.py`) — Fase 2
+
+Extrae la orquestación de ejecución de tools que antes vivía inline en
+`JarvisCore._execute_tool()` a un componente dedicado — sin reescribir
+`JarvisCore` ni tocar `AgentRuntime` (Fase 1): `JarvisCore.__init__` sigue
+recibiendo `tools: dict[str, Tool] | None` exactamente igual, arma un
+`ToolRouter` privado y registra ahí cada tool; `.tools`/`_tool_schemas()`
+leen de `router.list_tools()`; `_execute_tool()` pasa a ser un traductor
+delgado entre `ToolCall`/`llm_provider.ToolResult` (formato que espera el
+LLM) y `ToolExecutionResult` (formato del router) — los 4 hooks públicos
+(`on_tool_start`/`on_tool_finished`/`on_confirmation_pending`/
+`on_confirmation_resolved`) no cambiaron de nombre ni de timing, solo
+ahora los invoca el router en vez de `JarvisCore` directamente.
+
+- **Registro**: `register`/`unregister`/`get`/`has`/`list_tools`, más
+  `enable`/`disable`/`is_enabled` (nuevo — vive en el router, no en la
+  interfaz `Tool`, que no se tocó). `register()` lanza `DuplicateToolError`
+  si el nombre ya existe — único caso que de verdad se lanza como
+  excepción; todo lo demás (tool no encontrada, argumentos inválidos, tool
+  deshabilitada, permiso denegado, error de ejecución, timeout) vuelve
+  como `ToolExecutionResult(success=False, metadata={"error_type": "..."})`
+  sin lanzar, porque eso es lo que `JarvisCore.think()` siempre esperó —
+  una excepción ahí rompería la conversación completa por una tool mal
+  llamada por el LLM, algo que nunca pasó hasta ahora.
+- **`ToolExecutionResult`** (no reutiliza el nombre `ToolResult` — ya
+  existen dos clases con ese nombre y forma distinta en el repo,
+  `app.interfaces.tool.ToolResult` y `app.interfaces.llm_provider.ToolResult`):
+  `tool_name, success, output, error, duration_seconds, cancelled,
+  timed_out, metadata, exit_code, stdout, stderr, working_directory` — los
+  últimos cuatro quedan `None` salvo que una tool los provea (ninguna lo
+  hace todavía; `RunCommandTool` no se reescribió más allá de lo ya hecho
+  en la Fase 1).
+- **Validación de argumentos**: mínima a propósito — solo chequea que las
+  claves de `input_schema["required"]` estén presentes, no valida JSON
+  Schema completo (evita una dependencia nueva no pedida).
+- **Timeout**: sin timeout de router por defecto (`default_timeout_seconds=None`).
+  `RunCommandTool` ya maneja el suyo propio — imponer otro por defecto
+  crearía el "nested timeout bug" que el pedido advertía evitar. Un caller
+  puede pedir uno explícito por llamada (`timeout_seconds=...`).
+- **Cancelación**: `asyncio.CancelledError` nunca se atrapa ni se
+  convierte en un resultado — se re-lanza tal cual (en Python moderno no
+  hereda de `Exception`, así que un `except Exception:` ya la deja pasar
+  sin cambios). Verificado en vivo, sin mock, con `RunCommandTool`: cancelar
+  la corrutina que envuelve `router.execute(...)` mata el proceso real de
+  PowerShell.
+- **`EventBus` opcional** (`event_bus=None` por defecto): el `ToolRouter`
+  privado de `JarvisCore` NO recibe uno — los eventos hacia afuera de
+  `JarvisCore` siguen saliendo exclusivamente vía los 4 hooks →
+  `ApplicationController` (agregar un EventBus acá también hubiera
+  duplicado esa publicación). El soporte de `EventBus` + `ToolExecutionContext`
+  (`task_id`/`agent_iteration`/`request_id`) queda listo para cuando
+  `AgentRuntime` llame al router directamente (fase futura, explícitamente
+  diferida). Eventos: `tool.started`, `tool.finished`, `tool.failed`,
+  `tool.timeout`, `tool.cancelled` — **nunca llevan `parameters`/`output`
+  completos**, solo metadata (nombre, éxito, duración, tipo de error,
+  correlación de tarea) — quien necesita el resultado completo lo recibe
+  del valor de retorno de `execute()`, no del bus.
+- Verificado en vivo contra el stack real, de punta a punta y sin mocks:
+  `AgentRuntime → JarvisCore.think() → ToolRouter → SystemInfoTool` con el
+  LLM real decidiendo usar la tool, y `JarvisCore.tools` (propiedad que
+  ahora lee del router) devolviendo lo mismo que antes de la extracción.
+
+## 4.21 Mission Control — GUI conectada a `AgentRuntime`/`ToolRouter`
+
+Hasta esta fase, `AgentRuntime` (Fase 1) y `ToolRouter` (Fase 2) existían y
+estaban probados, pero ninguna superficie de usuario los usaba: no había
+forma de lanzar una `Task` desde la GUI ni de ver su progreso. Esta fase
+conecta ambos a `JarvisWindow` sin reescribir ninguno de los dos, y
+reorganiza la sidebar hacia un look "AI Mission Control" más sobrio
+(menos neón/partículas/glow que la fase HUD original — ver `style.css`).
+
+- **`EventBus` compartido**: `main.py::_run_gui` construye un único
+  `EventBus()` y se lo pasa tanto a `ApplicationController(core, event_bus=bus, ...)`
+  como a `AgentRuntime(core_factory, bus)` — antes `ApplicationController`
+  creaba el suyo propio internamente, así que los eventos `task.*` nunca
+  hubieran llegado a la GUI. Ahora `state.changed`/`message.*`/`tool.*`
+  (chat) y `task.*` (Fase 1) conviven en el mismo bus.
+- **`_agent_task_core_factory(settings, vault, confirmation)`** (`main.py`):
+  mismo patrón que `_automation_core_factory`, pero con la
+  `GuiConfirmationProvider` REAL de la sesión en vez de
+  `AutoDenyConfirmationProvider` — a diferencia de una automatización
+  programada, en una tarea de agente lanzada desde la GUI sí hay alguien
+  presente que puede autorizar una tool de riesgo MEDIO+, así que
+  `TaskStatus.WAITING_CONFIRMATION` es alcanzable de verdad.
+- **`JarvisCore.tool_router`** (propiedad de solo lectura, mismo patrón que
+  `.core`/`.provider`): la GUI la usa como única fuente de verdad para el
+  panel de Herramientas (`get_tools()` ahora incluye `enabled`, vía
+  `router.is_enabled(name)`), en vez de mantener un segundo registro.
+- **`JarvisWindow` — nuevos métodos**: `start_task(description)` (crea la
+  `Task` vía `AgentRuntime.create_task()` y la corre en background con
+  `loop.create_task(runtime.run_task(task))`, sin bloquear el bridge JS),
+  `cancel_current_task()` (cancela el `asyncio.Task` real de la tarea
+  activa, vía `loop.call_soon_threadsafe`), `get_current_task()`/
+  `get_recent_tasks()` (leen `Task.to_dict()`, nunca inventan campos),
+  `get_recent_activity()` (feed acotado a 200 entradas — se recortan las
+  más viejas al insertar, nunca se re-renderiza todo el historial),
+  `list_workspace_files(path)` (explorador de solo lectura, reusa la MISMA
+  configuración de `FileAccessPolicy` que `ListDirectoryTool` ya usa en
+  `_build_jarvis_core`), `set_tool_enabled(name, enabled)` (delega a
+  `tool_router.enable`/`disable` — corta la ejecución ANTES de que el
+  router evalúe permisos, es una capa previa y distinta de
+  `PermissionManager`).
+- **Actividad de tools en el Chat es gratis**: `ApplicationController`
+  ya publicaba `tool.started`/`tool.finished`/`vision.started`/
+  `vision.finished` desde la migración a Desktop Architecture (fase
+  anterior a ésta) — `JarvisWindow._on_tool_event` solo se suscribe y
+  traduce el evento `.finished` en una burbuja de chat nueva (rol
+  `"tool"`); `.started` solo alimenta el feed de actividad, para no
+  duplicar una burbuja por cada mitad del ciclo de una tool.
+- **Confirmación con 3 botones**: ALLOW → `confirm_action()` (igual que
+  antes). DENY → `cancel_action()` (igual que antes). CANCEL (nuevo,
+  `cancel_confirmation()`) → `cancel_action()` **y además**
+  `cancel_current_task()` — la diferencia real entre "negar esta acción y
+  seguir" y "parar todo". Composición de dos llamadas ya existentes, sin
+  tocar `ApplicationController`.
+- **Sidebar reorganizada**: Home, Chat, Agent, Project, Tools, Terminal,
+  Files, Memory, Automation, System, Settings. Visión ya no tiene panel
+  propio (su actividad aparece como burbuja de tool en el Chat y como
+  estado `vision` del núcleo — duplicar esa información en dos lugares no
+  aportaba nada); los agentes especializados (lista estática, Fase 9) se
+  pliegan dentro de Agent como sub-sección.
+- **Terminal/Files/Project/Diff — datos reales donde existen, estado vacío
+  honesto donde no**: Terminal es un log real de comandos ya ejecutados
+  (`tool_name == "ejecutar_comando"` filtrado del feed de actividad), no
+  una terminal interactiva en vivo (`RunCommandTool` no expone streaming).
+  Files es un árbol real de solo lectura vía `FileAccessPolicy`, sin
+  seguimiento de cambios (ningún backend lo rastrea todavía). Project y
+  Diff son shells honestos ("no disponible todavía") — no existen
+  `CodebaseIndex` ni `GitTool`, explícitamente fuera de esta fase.
+- **Verificación visual real**: la fase HUD original no pudo confirmar
+  visualmente la ventana real porque un match exacto por título
+  encontraba la ventana de VS Code (también titulada "JARVIS" en este
+  entorno). Esta fase reintentó con `win32process.GetWindowThreadProcessId`
+  contra el PID real del proceso de la GUI en vez de por título, encontró
+  la ventana correcta, y capturó capturas de pantalla reales confirmando
+  que la ventana renderiza (sidebar de 11 ítems, modal de autostart
+  funcional, tema oscuro consolidado).
+
+## 4.22 Desktop Access & System Integration — Fase E
+
+JARVIS ya tenía tray/hotkey/autostart (Fase 12 Definitiva) pero no se
+sentía una aplicación de escritorio real: se podía lanzar una segunda
+instancia por accidente, cerrar la ventana solo la ocultaba de una forma
+que a veces no se podía recuperar, el hotkey global apagaba/prendía la
+escucha en vez de mostrar la ventana, y la bandeja tenía un menú mínimo.
+Esta fase resuelve eso sin tocar `AgentRuntime`/`ToolRouter`/`EventBus`
+por dentro — todo lo nuevo pasa por `ApplicationController`.
+
+- **Instancia única** (`app/core/single_instance.py::SingleInstanceGuard`):
+  un socket TCP en loopback (`127.0.0.1:DESKTOP_IPC_PORT`, default 48765)
+  hace de doble función — intentar `bind()` (con `SO_EXCLUSIVEADDRUSE`,
+  necesario en Windows: sin ese flag dos procesos SÍ pueden bindear el
+  mismo puerto) ES el chequeo de "¿ya hay una instancia?", y una vez
+  adquirido, escuchar en él es el canal por el que un segundo lanzamiento
+  le pide a la instancia real que se muestre. `main()` lo verifica
+  ANTES de cualquier inicialización pesada (logging/DB/vault/tools), así
+  que un segundo lanzamiento sale rápido en vez de repetir todo ese
+  trabajo. Verificado en vivo contra el `.exe` empaquetado real: un
+  segundo `JARVIS.exe --gui` mientras el primero corre no crea un segundo
+  proceso, imprime el aviso, y el primero (incluso minimizado) queda
+  restaurado y enfocado.
+- **`ApplicationController` — API de ciclo de vida de escritorio**: nuevos
+  métodos `show_window()`/`hide_window()`/`toggle_window()`/`focus_window()`/
+  `open_settings()`/`new_chat()`/`start_task()`/`cancel_task()`/
+  `get_current_task()`/`restart()`, cada uno reenviando a un hook público
+  que `JarvisWindow` registra (mismo patrón de inversión de dependencias
+  que `on_toggle_listening_mode`/`on_open_window`, ya existentes) — el
+  controller nunca importa pywebview ni conoce `AgentRuntime` directamente,
+  solo centraliza el punto de entrada. `show_window()`/`hide_window()`
+  publican `desktop.window_shown`/`desktop.window_hidden`; `quick_command()`
+  publica `desktop.quick_command` — el resto de los eventos "posibles" del
+  pedido (`window_focused`, `tray_opened`, `desktop.shutdown`) se omitieron
+  a propósito por no aportar información nueva sobre lo que ya publican
+  `show_window`/`jarvis.stopped`.
+- **Activación real de la ventana** (`JarvisWindow._activate_window`):
+  `webview.Window.show()` por sí solo NO des-minimiza (verificado en vivo
+  en la fase de Mission Control: dejaba `WindowState=Minimized` pese a
+  `Show()+Activate()`) — `Window.restore()` (existe en pywebview, marshalla
+  vía `Invoke()` al hilo de UI correcto) es lo que de verdad la recupera.
+  `_activate_window`/`_hide_window`/`_toggle_window` son la ÚNICA
+  implementación real de mostrar/ocultar/enfocar — tray, hotkey, instancia
+  única y `ApplicationController.show_window()` apuntan todos ahí.
+- **Hotkey global**: cambio de comportamiento deliberado — antes
+  alternaba la escucha continua, ahora alterna la visibilidad de la
+  ventana (mostrar/restaurar si está oculta, ocultar si está visible),
+  como pide el pedido explícitamente. La escucha sigue accesible desde el
+  botón de micrófono de la UI y desde "Voz › Escuchando" en la bandeja —
+  ninguna capacidad se perdió, solo se reubicó. Sigue habiendo un único
+  `GlobalHotkeyListener` (`Do NOT create multiple hotkey listeners`).
+- **Bandeja rediseñada** (`app/ui/tray.py`): Abrir JARVIS, Nueva
+  conversación, Iniciar tarea de agente, Pausar/detener tarea (habilitado
+  solo si hay una tarea activa — `enabled` es un callable, pystray lo
+  reevalúa en cada apertura del menú), submenú Voz › Escuchando
+  (checkbox real), Estado del sistema, Configuración, Reiniciar, Salir.
+  Cada ítem llama a un método real ya existente — ninguno se fabricó.
+- **"Nueva conversación"**: `ConversationContext.clear()` +
+  `JarvisCore.new_chat()` (nuevos, mínimos) vacían el historial que ve el
+  LLM sin tocar la tabla de auditoría `conversations` ni tools/permisos.
+- **"Reiniciar"**: `JarvisWindow.restart()` lanza un nuevo proceso
+  (`JARVIS.exe` empaquetado, o el mismo intérprete + `main.py --gui` en
+  desarrollo — mismo cálculo que ya usaba `_autostart_exe_path()`) y cierra
+  esta instancia; el nuevo proceso adquiere la instancia única apenas ésta
+  libera el puerto.
+- **Quick command (Ctrl+K)**: overlay liviano DENTRO de la misma ventana
+  (`quickBarBackdrop`/`app.js`), no una segunda ventana pywebview con su
+  propio bridge — evita duplicar lógica y evita un segundo hotkey global
+  (el global ya está tomado por mostrar/ocultar la ventana). Envía el
+  texto tal cual a `ApplicationController.send_message()` vía
+  `JarvisWindow.quick_command()` — la MISMA abstracción que el compositor
+  principal, sin inventar un parser de intenciones.
+- **"Iniciar tarea de agente" desde la bandeja**: no puede escribir una
+  descripción por el usuario, así que en vez de fabricar una tarea vacía,
+  lleva al usuario al Chat con el modo Agente activado y el campo listo
+  (`activateAgentComposer`) — honesto sobre lo que puede hacer sin texto.
+- **Arranque en segundo plano**: `webview.create_window(hidden=...)`
+  (parámetro real de pywebview) — `--background` por línea de comandos o
+  `START_MINIMIZED=true` en `.env` crean la ventana oculta desde el
+  arranque; tray y servicios arrancan igual.
+- **Autostart**: sin cambios de comportamiento (ya era idempotente —
+  `winreg.SetValueEx` sobreescribe el mismo nombre de valor, nunca agrega
+  uno nuevo) — se agregaron tests explícitos que lo verifican
+  (enable→disable→enable dos veces, un solo valor bajo `Run` siempre).
+- **Wake word real**: NO implementado — `ContinuousListener`/`extract_command`
+  (Fase 3+) ya existen y siguen siendo lo único real; esta fase no agrega
+  ninguna interfaz `WakeWordService` nueva porque no había nada
+  arquitectónicamente distinto que exponer sin fabricar detección
+  "siempre escuchando" que no existe.
+- **Empaquetado**: `JARVIS.spec` no necesitó cambios (sin dependencias
+  binarias nuevas — `single_instance.py` es `socket`/`threading` de la
+  librería estándar). Rebuild limpio verificado: `JARVIS.exe` (~24MB,
+  ~282MB la carpeta `dist/JARVIS` completa con modelos de Whisper/CTranslate2)
+  arranca de verdad, `_project_root()` resuelve `data/`/`JARVIS_VAULT`/`logs`
+  relativos al `.exe` (no rutas de desarrollo hardcodeadas), la GUI
+  renderiza completa (sidebar de 11 ítems, métricas de hardware reales,
+  estado de proveedores real), el mecanismo de instancia única funciona
+  end-to-end contra el `.exe` real (segundo lanzamiento no duplica
+  proceso, restaura la ventana minimizada), y el cierre del proceso no
+  deja huérfanos (verificado con `taskkill /T` + inspección de procesos).
+
+## 4.23 Voice UX / STT Feedback — Fase G
+
+Diagnóstico previo confirmó que LLM/TTS/STT funcionan de verdad — el
+problema reportado era de UX: cuando Whisper devuelve una transcripción
+vacía (silencio, ruido, audio no utilizable), JARVIS volvía a escuchar sin
+ningún indicio, dando la sensación de "no me está escuchando".
+
+- **Sub-estados de voz** (`ApplicationController.report_audio_detected`/
+  `report_transcribing`/`report_transcription_empty`/
+  `report_transcription_ready`): deliberadamente NO viven en `JarvisState`/
+  `StateMachine` — son sub-fases informativas dentro de `LISTENING`, sin
+  reglas de transición que validar (mismo principio que separa `TaskStatus`
+  de `JarvisState`). Publican `voice.audio_detected`/`voice.transcribing`/
+  `voice.transcription_empty`/`voice.transcription_ready` en el `EventBus`.
+- **Regla de oro, verificada en vivo con Whisper real sobre silencio real**:
+  una transcripción vacía NUNCA llega a `send_message()` — no se crea
+  mensaje de usuario, no se llama al LLM, `ConversationContext` queda
+  intacto. El único efecto es la señal hacia la GUI.
+- **`voice.audio_detected`** sale de `ContinuousListener.record_utterance`'s
+  `on_speech_start` real (el VAD por energía ya existente) — nunca se
+  fabrica para push-to-talk (ahí no hay VAD: la grabación empieza cuando el
+  usuario aprieta la tecla, no cuando "se detecta audio").
+- **Distinción real en el loop de wake word**: no decir la wake word
+  (audio ambiente, quizás con texto real pero no dirigido a JARVIS) NO
+  dispara `transcription_empty` — sería engañoso. Solo se dispara cuando el
+  usuario ya dijo la wake word/fue saludado y el comando que sigue no se
+  entendió — ahí sí hubo intención clara de decir algo.
+- **GUI**: nuevo push `voiceStage` (`{stage, text?}`), reutiliza el `#hint`
+  existente para "Transcribiendo…"/"📝 texto real" y dispara un toast para
+  `transcription_empty` — el toast persiste ~4.5s independientemente del
+  próximo cambio de `state` (que si no, pisaría el hint casi al instante).
+  El resto del pipeline pedido (ESCUCHANDO, NIVEL DE AUDIO, PROCESANDO) ya
+  existía (estado `LISTENING`, waveform real por RMS, estado `THINKING`) —
+  no se reconstruyó nada de eso.
+
+## 4.24 Arranque diferido hasta carga real — fix de "se traba"
+
+Reporte real de usuario: el modal de autostart (primer arranque) parecía
+"congelado" — los clics no hacían nada. Diagnóstico en vivo con Chrome
+DevTools Protocol real (`webview.settings['REMOTE_DEBUGGING_PORT']`, una
+instancia aislada en datos de prueba, sin tocar la del usuario) descartó un
+bug de lógica: un clic real (`Input.dispatchMouseEvent`, no
+`element.click()`) cerró el modal correctamente, sin errores de consola,
+escribiendo `ui_state.json` bien. El problema real, medido con la ventana
+propia identificada por PID (no por título — la colisión de título ya
+documentada en fases anteriores): la ventana se volvía **visible ~17.5s
+antes** de que WebView2 terminara de inicializarse y aceptara clics de
+verdad, bajo la carga real de esta máquina. Se veía completa e
+interactiva; no lo era.
+
+**Fix**: la ventana ahora se crea SIEMPRE oculta (`hidden=True`,
+sin importar `start_hidden`) y solo se muestra en `_on_window_loaded`,
+atado al evento nativo `events.loaded` de pywebview (el mismo que la
+librería usa internamente para decidir si `expose()`/`evaluate_js` son
+seguros de llamar) — los pushes iniciales (`ready`/`promptAutostart`) se
+movieron ahí también, afuera de `_start_backend()` (que arranca en
+paralelo a la creación de la ventana, antes de que la página exista).
+Complementado con un overlay de arranque en la propia página
+(`#bootOverlay`, "Iniciando JARVIS…") que se oculta recién con
+`pywebviewready` — cubre cualquier resto de brecha entre "WebView2 cargó"
+y "el puente Python↔JS está listo".
+
+Re-verificado en vivo con el mismo método CDP: la brecha entre "ventana
+visible" y "modal interactivo" bajó de ~17.5s a **0.18s**.
+
+## 4.25 GitTool + TestRunnerTool — Fase F (infraestructura de ingeniería real)
+
+Primera fase orientada a "software engineering real": dos tools nuevas,
+`app/tools/git.py` (`GitTool`) y `app/tools/test_runner.py`
+(`TestRunnerTool`), que entran al sistema EXACTAMENTE como cualquier otra
+tool — por `ToolRouter`, con `PermissionManager`/`ConfirmationProvider`/
+`AuditLogger` intactos, sin arquitectura paralela. Explícitamente fuera de
+esta fase: Planner, ErrorAnalyzer, RecoveryEngine, loop autónomo de
+debugging — ver `## 5` (o el changelog de la Fase F) para el detalle
+completo del pedido.
+
+- **`app/tools/process_utils.py`** (nuevo): `run_subprocess()` extrae la
+  lógica de timeout/cancelación real que ya tenía `RunCommandTool`
+  (matar el proceso real, nunca dejarlo huérfano, nunca tragarse un
+  `CancelledError`) para que `GitTool`/`TestRunnerTool` la reusen en vez de
+  duplicarla. `RunCommandTool` se refactorizó para usarla — mismo
+  comportamiento externo, mismos tests, cero regresión.
+- **`GitTool`** (`name = "git"`): un único enum cerrado `operacion` con
+  `repository_status`, `current_branch`, `list_branches`, `diff`,
+  `staged_diff`, `log`, `add`, `add_all`, `commit`, `checkout`, `switch`
+  — a propósito, NINGUNA operación destructiva (`reset --hard`,
+  `clean -fd`, `push --force`, `branch -D`, reescritura de historia) existe
+  siquiera en el schema, así que el LLM no puede pedirlas aunque quisiera.
+  Cada operación ejecuta `git` real (nunca simulado) vía `run_subprocess`
+  (exec, nunca shell — no hay superficie de inyección posible en los
+  argumentos). Resultados estructurados (JSON) en `ToolResult.output`, con
+  los campos exactos pedidos (`repository`, `branch`, `clean`,
+  `modified_files`, `staged_files`, `untracked_files`, etc. para status;
+  `files_changed`/`patch`/`truncated` para diff; `hash`/`author`/`date`/
+  `subject` para log). El directorio de trabajo SIEMPRE pasa por el mismo
+  `FileAccessPolicy` que ya usan `ReadFileTool`/`WriteFileTool` — nunca
+  opera fuera de los directorios permitidos, nunca inicializa un repo
+  solo. `diff`/`staged_diff` pasan el patch por `SecretScanner` antes de
+  devolverlo (si detecta algo que parece un secreto, se niega a mostrarlo
+  en vez de filtrarlo). Riesgo: operaciones de solo lectura = SAFE;
+  `add`/`add_all`/`commit`/`checkout`/`switch` = MEDIUM (piden
+  confirmación real, igual que cualquier otra tool que muta estado).
+  Publica `git.commit_created` (con `commit_hash`/`branch`/`message` real)
+  en el `EventBus` compartido — único evento de dominio agregado, a
+  propósito (`git.operation_started`/`finished` genéricos ya los cubre
+  `ToolRouter` sin duplicar nada).
+- **`TestRunnerTool`** (`name = "ejecutar_tests"`): `operacion` = `discover`
+  (solo lectura, inspecciona `pytest.ini`/`pyproject.toml`/`package.json`/
+  `jest.config.*`/`vitest.config.*`/`playwright.config.*`, NUNCA ejecuta
+  nada) o `run` (ejecuta pytest/unittest/npm test/Jest/Vitest/Playwright
+  reales). El comando real siempre lo arma la clase a partir de
+  `framework`/`target`/`argumentos` — el LLM nunca puede mandar un string
+  de shell libre (eso sigue siendo trabajo exclusivo de `RunCommandTool`,
+  con su propio riesgo BLOCKED); `argumentos` se valida por cantidad/
+  longitud como higiene, no como defensa de inyección (no existe: es
+  `exec`, no shell). `ToolResult.success` refleja si la HERRAMIENTA corrió
+  bien (siempre `True` si el proceso terminó con un resultado real,
+  incluso con tests fallando); el veredicto de negocio real
+  (`data["success"]`, `passed`/`failed`/`skipped`) vive adentro del JSON,
+  exactamente como pedía el ejemplo del enunciado. Parseo: pytest usa el
+  resumen final + líneas `FAILED archivo::test - mensaje` (patrón estable
+  de pytest); Jest/Vitest usan la línea `Tests: N failed, N passed, N
+  total`; si no se puede parsear con confianza, `parse_status = "partial"`
+  con la salida cruda preservada — nunca se inventan conteos. Timeout real
+  y cancelación real matan el proceso real (mismo `run_subprocess`).
+  Publica `test.finished` (framework/passed/failed/skipped/duration/
+  success) en el `EventBus` — sin duplicar `tool.started`/`tool.finished`.
+- **Bug real encontrado y corregido durante la verificación en vivo**: al
+  arreglar un test roto y re-correrlo enseguida (el ciclo
+  MODIFY→TEST→FIX→RETEST que esta fase existe para habilitar), pytest
+  podía servir un resultado con la línea de código nueva pero el mensaje
+  de assert VIEJO — el resolver de import de Python reutilizaba bytecode
+  cacheado de la corrida anterior cuando el archivo reescrito tenía
+  exactamente el mismo tamaño (colisión de resolución de mtime). Fix real:
+  `TestRunnerTool` fuerza `PYTHONDONTWRITEBYTECODE=1` para pytest/unittest
+  específicamente — sin escribir bytecode nunca, no hay nada que pueda
+  quedar desactualizado. Verificado con un test de regresión dedicado.
+- **Windows: `npm`/`npx` son scripts `.CMD`** — `create_subprocess_exec`
+  (nunca shell) no encuentra `"npm"` a secas aunque funcione perfecto en
+  una terminal real (que sí resuelve `PATHEXT`); `TestRunnerTool` resuelve
+  el ejecutable real vía `shutil.which()` antes de invocarlo. Encontrado y
+  corregido en vivo — sin esto, todo framework basado en npm/npx fallaba
+  siempre con `FRAMEWORK_UNAVAILABLE` en Windows.
+- **Integración**: ambas tools se registran en `build_tool_registry()`
+  (`app/tools/registry.py`, que ahora acepta `workspace_path`/`event_bus`
+  opcionales) exactamente como cualquier otra tool — ni `AgentRuntime` ni
+  `ToolRouter` ni `JarvisCore` se tocaron. Verificado en vivo, de punta a
+  punta y sin mocks: `AgentRuntime → JarvisCore → ToolRouter → GitTool` y
+  `→ TestRunnerTool`, ambas con el LLM real decidiendo usar la tool.
+- **GUI**: sin cambios — el pedido permitía explícitamente omitir
+  integración en Mission Control si no era mínima/aditiva; exponer datos
+  de git/tests en la vista Agent hubiera requerido plomería nueva no
+  trivial (nuevos métodos `_Api`, render en `panels.js`), así que se
+  difiere en vez de forzarla.
+
+## 4.26 Autonomous Engineering Loop — Planner + ErrorAnalyzer + RecoveryEngine
++ VerificationEngine (`app/agent/`)
+
+Convierte a `AgentRuntime` de "ejecuta una instrucción en un turno" a "dueño
+de la ejecución de una `Task` guiada por un `Plan` real, con recuperación
+basada en evidencia" — sin crear un segundo motor de ejecución ni tocar
+`JarvisCore`/`ToolRouter`/`PermissionManager`/`ConfirmationProvider`/
+`AuditLogger`. Cada paso de un plan sigue siendo, ni más ni menos, un turno
+real de `JarvisCore.think()` sobre un `JarvisCore` fresco (mismo patrón
+`core_factory` de siempre); el LLM real decide qué tools usar en cada paso,
+nunca el Planner.
+
+```
+Usuario → Task → Planner.create_plan() → Plan (pasos reales)
+                                             │
+                          AgentRuntime._run_plan() ──► Plan.next_ready_step()
+                                             │
+                                   AgentRuntime._run_step()
+                                    │ (core.think(paso.description),
+                                    │  mismo ToolRouter/PermissionManager
+                                    │  de siempre)
+                                    ▼
+                          ¿paso "Volver a ejecutar tests"
+                           con evidencia real de fallas?
+                              │no              │sí
+                              ▼                ▼
+                       paso COMPLETED    ErrorAnalyzer.analyze_test_result()
+                              │                │
+                              │          RecoveryEngine.decide()
+                              │           RETRY/FIX/REPLAN/ASK_CONFIRMATION/ABORT
+                              │                │
+                              │      reabre "Aplicar correcciones" (FIX/RETRY)
+                              │      o inserta pasos de investigación (REPLAN)
+                              │      o aborta con evidencia real (ABORT/ASK_CONFIRMATION)
+                              ▼
+                    ¿plan completo? → VerificationEngine.verify() (si aplica)
+                              │
+                    TaskStatus.COMPLETED (solo con evidencia real) | FAILED
+```
+
+- **`app/agent/planner.py` — `Planner`/`Plan`/`PlanStep`**: convierte una
+  descripción en un `Plan` estructurado. Deliberadamente **no** es un
+  planificador de propósito general prompteado al LLM: `is_debug_request()`
+  (función pública, único punto de verdad — también la usa la capa de voz)
+  detecta pedidos de "corregir errores" y arma el plan fijo de 7 pasos
+  (inspeccionar repo → descubrir tests → ejecutar tests → analizar fallas →
+  aplicar correcciones → volver a ejecutar tests → verificar); cualquier
+  otra solicitud recibe un plan genérico de un único paso, preservando
+  exactamente el comportamiento anterior a esta fase (un turno de
+  `core.think()`). Cada `PlanStep.description` es una instrucción real en
+  lenguaje natural — el LLM real decide las tools. `Plan` es **adaptativo**:
+  `insert_steps_before()` inserta pasos de investigación reales antes de un
+  paso existente y lo hace depender de ellos (usado por `RecoveryEngine`
+  vía la acción REPLAN), registrando siempre la mutación real del plan
+  (nunca se declara progreso inventado). Estados de paso: PENDING/READY/
+  RUNNING/COMPLETED/FAILED/BLOCKED/SKIPPED — `next_ready_step()` resuelve
+  dependencias real (nunca asume progreso: un paso con dependencias no
+  cumplidas queda BLOCKED, nunca se salta).
+- **`app/agent/error_analyzer.py` — `ErrorAnalyzer`**: clasifica errores
+  reales (tracebacks de Python, fallas de pytest, mensajes de tools) contra
+  reglas basadas en patrones reales (`ModuleNotFoundError`→`import_error`
+  confianza alta, `AttributeError`→confianza media, `AssertionError` sola →
+  confianza baja — nunca confunde "el test falló" con "sé por qué falló").
+  `analyze_test_result()` agrupa fallas relacionadas por
+  `f"{error_type}:{root_cause}"` (20 tests fallando no son necesariamente 20
+  bugs distintos) y separa `affected_symbols` (símbolos de código) de
+  `affected_tests` (casos de test) — nunca los mezcla. Sin patrón
+  reconocido → `confidence="low"`, `root_cause=None`, honesto en vez de
+  inventado.
+- **`app/agent/recovery.py` — `RecoveryEngine`**: decide RETRY/FIX/REPLAN/
+  ASK_CONFIRMATION/ABORT a partir de `ErrorAnalysis` real — nunca a ciegas.
+  Orden de evaluación (el límite de intentos manda siempre primero): (1)
+  `attempts >= max_recovery_attempts` → ABORT; (2) sin evidencia → RETRY;
+  (3) algún error no recuperable (ej. timeout) → ABORT; (4) corrección
+  demasiado amplia (más archivos afectados que `wide_change_file_threshold`)
+  → ASK_CONFIRMATION; (5) toda la evidencia es de baja confianza → REPLAN
+  (un paso de investigación real por análisis); (6) si no, FIX, con una
+  instrucción real generada a partir de cada causa raíz/archivo/test
+  afectado. Eje complementario al `max_retries`/`_detect_loop` que ya tenía
+  `AgentRuntime` (por paso de plan, no por tarea completa) — no lo
+  reemplaza.
+- **`app/agent/verification.py` — `VerificationEngine`**: responde "¿la
+  tarea está REALMENTE terminada?" solo con evidencia (`task.test_results`,
+  nunca la palabra del LLM). `applies_to(plan)` la hace obligatoria
+  únicamente para el plan insignia de esta fase (el que tiene un paso
+  "Verificar") — cualquier otra tarea (plan genérico de un paso) sigue
+  exactamente igual que antes de esta fase. `TESTED: NO` → nunca verificado;
+  `success` no exitoso, o `failed` no en `(0, None)`, o nada pasó → nunca
+  verificado; solo `success=True` + `failed` en `(0, None)` + `passed`
+  verdadero → verificado.
+- **`AgentRuntime` (`app/agent/runtime.py`) reescrito para ser guiado por el
+  plan**: `create_task()` arma un `Plan` real (`Planner`) para toda tarea.
+  `_run_plan()`/`_run_step()` reemplazan al viejo `_decide_next_step`
+  (placeholder que siempre devolvía `None`) — cada paso corre sobre un
+  `JarvisCore` fresco, con el mismo `_detect_loop`/`max_retries`/
+  `task_timeout_seconds` de siempre, ahora acotados por paso. El paso
+  "Volver a ejecutar tests" es el único punto donde se consulta
+  `ErrorAnalyzer`/`RecoveryEngine`: si el resultado real de la re-corrida
+  todavía muestra fallas, se decide RETRY/FIX/REPLAN reabriendo "Aplicar
+  correcciones" (con una instrucción real mutada en el caso FIX) — nunca se
+  avanza a "Verificar" con evidencia de fallas pendiente. `ASK_CONFIRMATION`
+  **no tiene todavía** un canal real hacia `ConfirmationProvider` (limitación
+  conocida, documentada en vez de simulada) — se trata como ABORT con la
+  razón real de `RecoveryEngine`. `task.test_results` se puebla de verdad
+  parseando el JSON real que devuelve `ejecutar_tests` (operación `run`)
+  desde el hook `on_tool_finished` ya existente — nunca inventado.
+- **Migración de `Task` (`app/agent/task.py`)**: `plan` pasa de `list[str]`
+  (nunca poblado por código real antes de esta fase) a `Plan | None`;
+  nuevos campos `recoveries: list[dict]` (cada decisión real de
+  `RecoveryEngine`) y `verification: dict | None` (último resultado real de
+  `VerificationEngine`). `from_dict()` es retrocompatible: cualquier `plan`
+  persistido como lista (formato viejo, incluida la lista vacía por
+  defecto) migra silenciosamente a `None`.
+- **Eventos nuevos** (`EventBus`, sin duplicar los `task.*` que ya existían):
+  `plan.created`, `plan.updated`, `plan.step_started`, `plan.step_completed`,
+  `plan.step_failed`, `error.detected`, `error.analyzed`,
+  `recovery.started`, `recovery.attempted`, `recovery.completed`,
+  `verification.started`, `verification.completed` — todos con payloads
+  acotados (tipo de error/causa raíz/confianza/archivos/tests afectados,
+  acción y razón de recuperación, veredicto de verificación), nunca
+  contenido completo de archivos ni stdout crudo.
+- **GUI (`app/ui/static/panels.js`)**: `renderTaskCard` ahora renderiza el
+  `Plan` estructurado real (lista de pasos con su estado real) en vez de
+  asumir una lista plana de strings (contrato roto por la migración de
+  `Task.plan`); agrega secciones reales de "Recuperación" y "Verificación".
+  `activityLabel` reconoce los eventos nuevos (`plan.*`/`error.*`/
+  `recovery.*`/`verification.*`) en vez de caer en el formato genérico de
+  `tool.*`. `_TASK_EVENT_TYPES` (`app/ui/window.py`) los suscribe para que
+  el panel Agent/Home se actualice en vivo durante un ciclo de
+  debug-fix-verify.
+- **Voz (`app/ui/window.py`)**: `is_debug_request()` (de `Planner`,
+  reusado, no duplicado) decide si una frase transcripta ("corregí los
+  errores de mi proyecto") lanza una `Task` real (`_dispatch_voice_task`)
+  en vez de un turno de chat normal — mismo camino
+  voz→`ApplicationController`→`AgentRuntime` que ya existía para texto
+  (`start_task`), sin que la voz decida nada de plan/recuperación/
+  verificación. Al terminar la tarea real, se anuncia el resultado real por
+  TTS (`_task_voice_summary`, prioriza la razón real de `VerificationEngine`
+  cuando existe) — mismo patrón que ya usaba `_handle_automation_result`.
+  Bug real encontrado y corregido: `SPEAKING` no es alcanzable directo desde
+  `LISTENING` en el `StateMachine` (la tarea puede terminar mientras el loop
+  de voz ya está escuchando la próxima frase) — se llama
+  `stop_listening()` antes de anunciar, mismo fix que ya existía para el
+  saludo de la wake word.
+- **Verificación real de punta a punta** (sin mocks de proceso ni de
+  escritura de archivos): un proyecto Python temporal real, roto a
+  propósito (`def add(a, b): return a - b`), corrido a través de
+  `AgentRuntime.run_task()` real con `TestRunnerTool`/`WriteFileTool`
+  reales — descubre el framework, corre pytest real (falla real, 1 test),
+  analiza, escribe la corrección real en disco, vuelve a correr pytest real
+  (pasa real), verifica con evidencia real, `TaskStatus.COMPLETED`. Durante
+  esta verificación el propio `_detect_loop` atrapó correctamente un bug en
+  el script de prueba (una ruta relativa que resolvía fuera del sandbox del
+  proyecto temporal) — evidencia de que la detección de loops sigue
+  funcionando de verdad sobre este nuevo flujo guiado por plan.
+- **Limitaciones conocidas, documentadas a propósito en vez de simuladas**:
+  `RecoveryAction.ASK_CONFIRMATION` no tiene todavía un canal real hacia
+  `ConfirmationProvider` (se trata como ABORT); la narración por voz del
+  resultado de una tarea es un resumen final, no progreso incremental por
+  paso; no existe todavía integración con `GitTool` como "checkpoint de
+  seguridad" dentro del ciclo de recuperación (el `Plan` insignia sí incluye
+  un paso de inspección de git, pero `RecoveryEngine` no consulta
+  `git diff`/`git status` para decidir).
+
+## 4.27 Sprint de Reliability — Interactive Runtime, Startup Service,
+WAITING_INPUT, Introspección dinámica
+
+Sprint explícitamente NO orientado a nuevas capacidades grandes — su
+objetivo es que las capacidades que JARVIS ya tenía funcionen de verdad en
+el uso diario. Metodología estricta: DIAGNOSE → REPRODUCE → ROOT CAUSE →
+MINIMAL FIX → TEST, contra la arquitectura ya existente (`PRESERVE` primero,
+`EXTEND` después, nunca una segunda implementación paralela).
+
+- **Hotkey (`Ctrl+Alt+J`) — reproducido en vivo, no simulado.** Se armó una
+  `JarvisWindow` real sobre un `pywebview.Window` real (backend WinForms
+  real) y se llamó a `_trigger_hotkey()` repetidamente desde un hilo
+  externo (mismo contexto de threading que usa
+  `pynput.keyboard.GlobalHotKeys` en producción) — 6/6 toggles reales
+  alternaron visible/oculto correctamente, sin excepciones ni cuelgues.
+  **El hotkey en sí NO mata el proceso.** Lo que sí se encontró y
+  reprodujo en vivo: **`Salir` de la bandeja (y cualquier
+  `window.destroy()`) nunca cerraba realmente el proceso.** Causa raíz:
+  `destroy()` dispara `.Close()` real (WinForms), que emite el mismo
+  evento nativo `closing` que intercepta un click en la X;
+  `_on_window_closing` cancelaba SIEMPRE ese cierre mientras
+  `minimize_to_tray=True` (la config real por defecto), sin importar que
+  el cierre fuera intencional — `webview.start()` nunca retornaba: un
+  proceso zombie, sin ventana, sin bandeja, sin hotkey, sin loop, vivo
+  para siempre. Fix real (`app/ui/window.py`): flag `self._exiting`,
+  puesto en `True` por `shutdown()` (el único punto real de "esto es un
+  cierre intencional") — `_on_window_closing` lo chequea primero y deja
+  pasar el cierre real sin importar `minimize_to_tray`. Verificado en vivo
+  antes/después: antes, `window.run()` colgaba >20s tras `_exit_from_tray()`;
+  después, retorna en ~3.5s. Se encontraron y terminaron (con
+  confirmación del usuario) dos procesos zombie reales preexistentes en la
+  máquina, exactamente con este patrón.
+- **System Tray**: sin cambios de comportamiento — ya distinguía
+  HIDE (`_hide_window`, conserva runtime) de EXIT (`_exit_from_tray`,
+  `shutdown()` ordenado); lo que fallaba era que EXIT no completaba el
+  cierre real (ver arriba).
+- **`StartupService`/`StartupProvider`/`WindowsStartupProvider`
+  (`app/core/startup_service.py`)**: el mecanismo real de registro
+  (`app/core/autostart.py`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
+  YA escribía al registro real — no era "una bandera en memoria". El gap
+  real: no existía NINGÚN camino desde voz/chat hacia él (solo un toggle
+  de GUI). `StartupService` envuelve el mecanismo existente (no lo
+  reescribe) detrás de una interfaz `StartupProvider` (permite futuros
+  providers sin tocar el resto); cada `enable_startup()`/`disable_startup()`
+  **relee el registro real** después de escribir y solo reporta éxito si
+  la verificación real lo confirma — si no, `STARTUP_CONFIGURATION_FAILED`
+  con la razón real, nunca "Listo." fingido. Nueva tool
+  `configurar_inicio_automatico` (`app/tools/startup.py`, MEDIUM risk,
+  pide confirmación real) — primer camino real
+  `voz/chat → Router → ToolRouter → StartupService → WindowsStartupProvider
+  → registro real → verify → respuesta`. `JarvisWindow.enable_autostart/
+  disable_autostart/is_autostart_enabled` migrados al mismo `StartupService`
+  (una sola implementación real, no dos).
+- **Timeout real de confirmación (`app/security/permissions.py`)**: bug
+  real encontrado por inspección (no por reproducción en vivo esta vez):
+  `PermissionManager.authorize()` esperaba `confirm()`/`confirm_tool()`
+  con `await` sin ningún timeout — y `ApplicationController.send_message()`
+  tampoco envuelve `core.think()` en ningún timeout propio. Una
+  confirmación GUI sin responder nunca (`GuiConfirmationProvider`) colgaba
+  el turno de chat completo PARA SIEMPRE — un `asyncio.Future` huérfano,
+  el `JarvisState` clavado en `THINKING`. Fix: `confirmation_timeout_seconds`
+  (`Settings`, default 120s, `CONFIRMATION_TIMEOUT_SECONDS` en `.env`) —
+  `authorize()` envuelve la espera en `asyncio.wait_for`; sin respuesta a
+  tiempo, política real: se deniega (nunca se ejecuta a ciegas), y la
+  espera real subyacente se cancela de verdad (no queda corriendo en
+  segundo plano). Nota: las tareas de agente YA estaban protegidas
+  (`task_timeout_seconds` en `AgentRuntime`) — el gap era específico del
+  chat interactivo normal.
+- **`WAITING_INPUT` (`app/agent/task.py`, `app/agent/runtime.py`,
+  `app/tools/ask_user.py`)**: estado nuevo, real, reusando el MISMO patrón
+  ya probado para `WAITING_CONFIRMATION` — una excepción real
+  (`WaitingForInputError`) que interrumpe `core.think()` en el punto exacto
+  donde la tool real `preguntar_usuario` se ejecuta, capturada por
+  `AgentRuntime._run_step`. `AgentRuntime.provide_input(task_id, texto)`
+  reanuda la tarea real: reabre el paso pausado (`PlanStepStatus.PENDING`,
+  ya que `next_ready_step()` solo reconsidera pasos no-`RUNNING`), le
+  inyecta la respuesta real del usuario como parte de la instrucción, y
+  vuelve a correr `_run_guarded` (mismo timeout/cancelación reales que la
+  corrida inicial — refactorizado a un método compartido). `cancel_task`
+  también soporta cancelar una tarea en `WAITING_INPUT` (no tiene ninguna
+  corrutina activa que cancelar — antes quedaba huérfana para siempre).
+  GUI: campo de respuesta real en la tarjeta de tarea
+  (`renderTaskCard`/`panels.js`). Voz: si la tarea actual está en
+  `WAITING_INPUT`, la próxima frase real se enruta a `provide_input()` en
+  vez de crear un mensaje de chat o una tarea nueva
+  (`JarvisWindow._current_task_is_waiting_input`).
+- **`PAUSED` como cajón de sastre**: no existía tal estado en este código
+  (ni en `JarvisState` ni en `TaskStatus`) — nada que corregir; se
+  confirma que `WAITING_CONFIRMATION`/`WAITING_INPUT` son los estados
+  reales usados, nunca un genérico "pausado".
+- **Introspección dinámica / Self Status (`app/tools/introspection.py`)**:
+  nueva tool `estado_jarvis`, SAFE, que responde "¿cómo estás?"/"¿qué
+  puedes hacer?" con estado REAL — nunca una lista estática en el prompt.
+  Las capacidades se derivan en el momento de ejecutar (no al construir)
+  del registro REAL de tools (`tool_names`, un closure sobre el dict final
+  de `core.tools` — refleja habilitar/deshabilitar en vivo vía
+  `ToolRouter`). `voice_status`/`gui_status`/`current_task` son callables
+  opcionales — en modo texto/voz de consola honestamente reportan "no
+  aplica en este modo" en vez de inventar un estado; en modo GUI
+  (`_run_gui`) se conectan de verdad vía un holder mutable (la tool se
+  construye antes que `JarvisWindow`, que es quien realmente sabe si hay
+  una tarea activa).
+- **Conversacional vs. tarea de ingeniería (Fase 5/6)**: `is_debug_request`
+  ya existía (fase anterior); se agregó `is_build_request` (`app/agent/planner.py`)
+  para "construí algo nuevo" ("Créame una función...", Fase 7) —exige un
+  verbo de construcción Y un sustantivo de código, para no disparar un
+  plan de ingeniería con pedidos genéricos tipo "creá una lista de
+  compras". `JarvisWindow._is_engineering_request` = `is_debug_request` O
+  `is_build_request`, usado en ambos loops de voz. Conversación básica
+  ("¿Estás ahí?", "¿Cómo estás?", "¿Qué puedes hacer?") no matchea
+  ninguna de las dos — sigue yendo por chat normal, nunca crea una Task.
+- **`Planner._build_feature_plan`**: plan real de 8 pasos (inspect →
+  discover tests → implement + write real test → run tests → analyze →
+  adjust → retest → verify) para pedidos de construir funcionalidad nueva
+  — a diferencia del plan de corrección de errores, implementa PRIMERO
+  (no hay una falla previa que reproducir). Reusa EXACTAMENTE los mismos
+  títulos "Volver a ejecutar tests"/"Verificar" que el plan de corrección
+  — son los que `AgentRuntime`/`VerificationEngine` reconocen de
+  verdad, así que este plan nuevo se engancha al mismo ciclo real de
+  recuperación/verificación sin tocar `runtime.py` en absoluto. Verificado
+  en vivo de punta a punta: proyecto temporal real sin ningún código
+  previo, "Créame una función que valide un correo" → implementación real
+  escrita a disco, tests reales escritos y corridos (pytest real, 2/2
+  pasando), verificación real, `COMPLETED`.
+- **GUI-hidden task continuity + hotkey + exit, verificado en vivo
+  combinado**: tarea de agente real lanzada, ventana ocultada con el
+  mismo `_trigger_hotkey()` real mientras la tarea seguía en
+  `executing` (mismo objeto `AgentRuntime`, nunca uno nuevo), vuelta a
+  mostrar, tarea real llega a `COMPLETED`, y salida real
+  (`_exit_from_tray`) confirma que el proceso termina limpio — sin mocks
+  de pywebview/asyncio en ningún punto.
+- **Auditoría de resiliencia a crashes (Fase 9)**: se revisaron todos los
+  `except Exception`/`except:` desnudos en `app/` — prácticamente todos ya
+  registraban la excepción real (`log.warning`/`log.exception`/`log.debug`
+  con `exc_info=True`), consistente con el patrón ya establecido en fases
+  anteriores. Se encontró y corrigió UN caso real de excepción silenciada
+  sin registrar (`JarvisWindow._sample_network_kbps`, una métrica de
+  hardware no crítica) — ahora queda registrada en vez de desaparecer sin
+  rastro.
+- **Limitaciones conocidas, documentadas a propósito**: el timeout
+  explícito y configurable de red de los proveedores LLM (Anthropic/
+  OpenAI-compatible/Google) no se implementó en este sprint — los tres
+  SDKs ya traen un default finito razonable (no infinito), así que se
+  priorizó el bug de confirmación (genuinamente sin ningún timeout) sobre
+  este endurecimiento adicional. El modo `--voice` de consola no tiene
+  `voice_status` conectado a `estado_jarvis` (solo el modo GUI) — reporta
+  honestamente "no aplica" en vez de inventar el estado real. La escucha
+  continua por wake word todavía requiere decir la wake word incluso para
+  responder una pregunta pendiente (`WAITING_INPUT`) — push-to-talk no
+  tiene esa limitación.
 
 ## 6. Multi-proveedor LLM
 

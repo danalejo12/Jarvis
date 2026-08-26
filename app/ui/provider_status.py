@@ -10,13 +10,14 @@ from app.core.config import Settings
 # Movido acá desde main.py (antes `_ALL_PROVIDER_IDS`, privado) para que el
 # panel de proveedores de la GUI y el diagnóstico `--providers` de main.py
 # compartan una única fuente de verdad en vez de arriesgarse a divergir.
-ALL_PROVIDER_IDS = ("google", "groq", "openrouter", "anthropic", "nvidia", "ollama")
+ALL_PROVIDER_IDS = ("google", "groq", "openrouter", "anthropic", "openai", "nvidia", "ollama")
 
 _LABELS = {
     "google": "Google Gemini",
     "groq": "Groq",
     "openrouter": "OpenRouter",
     "anthropic": "Anthropic",
+    "openai": "OpenAI",
     "nvidia": "NVIDIA NIM",
     "ollama": "Ollama (LOCAL)",
 }

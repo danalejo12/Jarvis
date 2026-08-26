@@ -146,6 +146,30 @@ CAPABILITY_REGISTRY: dict[str, ModelCapability] = {
             "decisión ya tomada en este proyecto de no usar Anthropic por costo)."
         ),
     ),
+    "openai": ModelCapability(
+        provider="openai",
+        model="gpt-4o-mini",
+        tool_calling=True,
+        coding=True,
+        reasoning=True,
+        vision=True,
+        structured_output=True,
+        context_window=128_000,
+        cost_status="paid",
+        notes=(
+            "tool_calling verificado en vivo al integrar este proveedor: una "
+            "llamada real con una tool 'sumar' devolvió un ToolCall estructurado "
+            "(sumar(a=2, b=2)), no una alucinación en texto. Resto de "
+            "capacidades documentadas públicamente por OpenAI para la familia "
+            "gpt-4o (vision y JSON mode/structured outputs nativos desde su "
+            "lanzamiento), no verificadas aún con una llamada real de este "
+            "proyecto. context_window=128K es la cifra publicada para "
+            "gpt-4o-mini. cost_status=paid: sin nivel gratuito continuo — "
+            "excluido automáticamente cuando AI_COST_MODE=free_only, igual que "
+            "Anthropic; usable manualmente "
+            "vía LLM_PROVIDER=openai."
+        ),
+    ),
 }
 
 

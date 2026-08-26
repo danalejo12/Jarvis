@@ -52,6 +52,58 @@ class CreateAutomationTool(Tool):
         return ToolResult(success=True, output=f"Automatización '{automation.name}' creada ({trigger}).")
 
 
+class EditAutomationTool(Tool):
+    name = "editar_automatizacion"
+    description = (
+        "Modifica el trigger o el prompt de una automatización existente por su nombre. "
+        "Solo cambia los campos que se proporcionen; los demás se mantienen."
+    )
+    risk_level = RiskLevel.MEDIUM
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "nombre": {"type": "string", "description": "Nombre de la automatización a editar."},
+            "trigger": {"type": "string", "description": "Nuevo trigger (opcional). " + _TRIGGER_HELP},
+            "prompt": {"type": "string", "description": "Nuevo prompt (opcional)."},
+        },
+        "required": ["nombre"],
+    }
+
+    def __init__(self, vault: ObsidianVault) -> None:
+        self._vault = vault
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        nombre = kwargs["nombre"]
+        automations = await asyncio.to_thread(list_automations, self._vault)
+        existente = next((a for a in automations if a.name == nombre), None)
+        if existente is None:
+            return ToolResult(success=False, error=f"No existe una automatización llamada '{nombre}'.")
+
+        nuevo_trigger = kwargs.get("trigger", existente.trigger)
+        nuevo_prompt = kwargs.get("prompt", existente.prompt)
+
+        if "trigger" in kwargs:
+            try:
+                validate_trigger(nuevo_trigger)
+            except ValueError as exc:
+                return ToolResult(success=False, error=str(exc))
+
+        actualizada = Automation(
+            name=existente.name,
+            trigger=nuevo_trigger,
+            prompt=nuevo_prompt,
+            enabled=existente.enabled,
+            last_run=existente.last_run,
+        )
+        await asyncio.to_thread(save_automation, self._vault, actualizada)
+        cambios = []
+        if "trigger" in kwargs:
+            cambios.append(f"trigger: {nuevo_trigger}")
+        if "prompt" in kwargs:
+            cambios.append("prompt actualizado")
+        return ToolResult(success=True, output=f"Automatización '{nombre}' editada: {', '.join(cambios)}.")
+
+
 class ListAutomationsTool(Tool):
     name = "listar_automatizaciones"
     description = (

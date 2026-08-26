@@ -7,6 +7,10 @@ import numpy as np
 import sounddevice as sd
 from pynput import keyboard
 
+from app.core.logging_setup import get_logger
+
+log = get_logger("jarvis.voice.mic")
+
 SAMPLE_RATE = 16000  # Whisper espera audio a 16 kHz mono.
 
 
@@ -81,6 +85,12 @@ class PushToTalkRecorder:
                 return False  # detiene el listener de teclado
             return None
 
+        try:
+            device_info = sd.query_devices(kind="input")
+            log.info("MIC: grabando desde '%s' @ %dHz", device_info.get("name", "?"), self._sample_rate)
+        except Exception:
+            log.warning("MIC: no se pudo consultar el dispositivo de entrada por defecto", exc_info=True)
+
         with sd.InputStream(
             samplerate=self._sample_rate, channels=1, dtype="float32", callback=on_audio
         ):
@@ -89,5 +99,9 @@ class PushToTalkRecorder:
                 listener.join()
 
         if not frames:
+            log.warning("MIC: grabación vacía (0 frames capturados)")
             return np.zeros(0, dtype=np.float32)
-        return np.concatenate(frames, axis=0).flatten()
+        audio = np.concatenate(frames, axis=0).flatten()
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        log.info("MIC: grabación terminada — %.2fs, peak=%.4f", audio.size / self._sample_rate, peak)
+        return audio

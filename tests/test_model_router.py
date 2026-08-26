@@ -6,7 +6,7 @@ import pytest
 
 from app.ai.routing.errors import ProviderUnavailableError
 from app.ai.routing.health import HealthStatus
-from app.ai.routing.router import MAX_PROVIDER_ATTEMPTS, ModelRouter
+from app.ai.routing.router import MAX_PROVIDER_ATTEMPTS, MAX_RETRIES_PER_PROVIDER, ModelRouter
 from app.ai.routing.task_types import TaskType
 from app.interfaces.llm_provider import LLMProvider, LLMResponse, Message
 
@@ -48,9 +48,9 @@ async def test_falls_back_to_next_provider_on_error():
     result = await router.generate(_messages())
 
     assert result.content == "respuesta de groq"
-    # MAX_RETRIES_PER_PROVIDER=1: reintenta una vez con el mismo proveedor
+    # MAX_RETRIES_PER_PROVIDER=2: reintenta dos veces con el mismo proveedor
     # antes de pasar al siguiente.
-    assert primary.calls == 2
+    assert primary.calls == MAX_RETRIES_PER_PROVIDER + 1
     assert fallback.calls == 1
 
 

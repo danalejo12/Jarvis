@@ -20,6 +20,14 @@
     hotkeyDisplay: document.getElementById("hotkeyDisplay"),
     voiceHotkeyHint: document.getElementById("voiceHotkeyHint"),
     visionQuickBtn: document.getElementById("visionQuickBtn"),
+    homeSummaryBody: document.getElementById("homeSummaryBody"),
+    homeCurrentTaskBody: document.getElementById("homeCurrentTaskBody"),
+    homeActivityBody: document.getElementById("homeActivityBody"),
+    agentTaskBody: document.getElementById("agentTaskBody"),
+    agentRecentBody: document.getElementById("agentRecentBody"),
+    terminalBody: document.getElementById("terminalBody"),
+    filesBody: document.getElementById("filesBody"),
+    filesBreadcrumb: document.getElementById("filesBreadcrumb"),
   };
 
   const RISK_TONE = { SAFE: "ok", LOW: "ok", MEDIUM: "warn", HIGH: "danger", BLOCKED: "danger" };
@@ -34,6 +42,28 @@
     div.textContent = text;
     return div;
   }
+
+  const TASK_STATUS_TONE = {
+    pending: "dim", analyzing: "dim", planning: "dim",
+    executing: "warn", testing: "warn", debugging: "warn", verifying: "warn",
+    waiting_confirmation: "warn", waiting_input: "warn",
+    completed: "ok", failed: "danger", cancelled: "dim",
+  };
+
+  const TASK_ACTIVE_STATUSES = new Set([
+    "pending", "analyzing", "planning", "executing", "testing", "debugging", "verifying",
+    "waiting_confirmation", "waiting_input",
+  ]);
+
+  const PLAN_STEP_STATUS_TONE = {
+    pending: "dim", ready: "dim", blocked: "dim",
+    running: "warn", completed: "ok", failed: "danger", skipped: "dim",
+  };
+
+  const PLAN_STEP_STATUS_LABEL = {
+    pending: "…", ready: "…", blocked: "bloqueado",
+    running: "en curso", completed: "OK", failed: "ERROR", skipped: "omitido",
+  };
 
   function renderProviders(container, filas) {
     container.innerHTML = "";
@@ -73,6 +103,350 @@
       row.appendChild(value);
       container.appendChild(row);
     }
+  }
+
+  // --- Tarea de agente (Fase Mission Control) — AgentRuntime/ToolRouter
+  // conectados a la GUI: esta función arma la vista de una `Task` real
+  // (nunca datos inventados: todo viene de `Task.to_dict()`). --------------
+
+  function renderTaskCard(task) {
+    const card = document.createElement("div");
+    card.className = "task-card";
+
+    const header = document.createElement("div");
+    header.className = "task-card-header";
+    const title = document.createElement("span");
+    title.className = "task-card-title";
+    title.textContent = task.description;
+    const status = document.createElement("span");
+    status.className = `status-pill tone-${TASK_STATUS_TONE[task.status] || "dim"}`;
+    status.textContent = task.status.toUpperCase();
+    header.appendChild(title);
+    header.appendChild(status);
+    card.appendChild(header);
+
+    const meta = document.createElement("div");
+    meta.className = "task-card-meta";
+    meta.textContent =
+      `Iteración ${task.iterations} · ${task.tool_calls.length} tool call(s) · ` +
+      `${task.files_changed.length} archivo(s) modificado(s)`;
+    card.appendChild(meta);
+
+    if (task.current_step) {
+      const step = document.createElement("div");
+      step.className = "task-card-step";
+      step.textContent = `Paso actual: ${task.current_step}`;
+      card.appendChild(step);
+    }
+
+    if (task.plan && task.plan.steps && task.plan.steps.length) {
+      const planTitle = document.createElement("div");
+      planTitle.className = "task-card-subtitle";
+      planTitle.textContent = "Plan";
+      card.appendChild(planTitle);
+      const plan = document.createElement("div");
+      plan.className = "task-tool-list";
+      for (const paso of task.plan.steps) {
+        const row = document.createElement("div");
+        row.className = "task-tool-row";
+        const name = document.createElement("span");
+        name.textContent = paso.title;
+        const pill = document.createElement("span");
+        const tone = PLAN_STEP_STATUS_TONE[paso.status] || "dim";
+        pill.className = `status-pill tone-${tone}`;
+        pill.textContent = PLAN_STEP_STATUS_LABEL[paso.status] || paso.status;
+        row.appendChild(name);
+        row.appendChild(pill);
+        plan.appendChild(row);
+      }
+      card.appendChild(plan);
+    }
+
+    if (task.recoveries && task.recoveries.length) {
+      const recTitle = document.createElement("div");
+      recTitle.className = "task-card-subtitle";
+      recTitle.textContent = "Recuperación";
+      card.appendChild(recTitle);
+      const ul = document.createElement("ul");
+      ul.className = "task-plan";
+      for (const rec of task.recoveries.slice(-5)) {
+        const li = document.createElement("li");
+        li.textContent = `[${rec.action}] ${rec.reason}`;
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+
+    if (task.verification) {
+      const verTitle = document.createElement("div");
+      verTitle.className = "task-card-subtitle";
+      verTitle.textContent = "Verificación";
+      card.appendChild(verTitle);
+      const row = document.createElement("div");
+      row.className = "task-tool-row";
+      const text = document.createElement("span");
+      text.textContent = task.verification.reason;
+      const pill = document.createElement("span");
+      pill.className = `status-pill tone-${task.verification.verified ? "ok" : "danger"}`;
+      pill.textContent = task.verification.verified ? "VERIFICADO" : "NO VERIFICADO";
+      row.appendChild(text);
+      row.appendChild(pill);
+      card.appendChild(row);
+    }
+
+    if (task.tool_calls && task.tool_calls.length) {
+      const toolsTitle = document.createElement("div");
+      toolsTitle.className = "task-card-subtitle";
+      toolsTitle.textContent = "Tools usadas";
+      card.appendChild(toolsTitle);
+      const list = document.createElement("div");
+      list.className = "task-tool-list";
+      for (const c of task.tool_calls.slice(-10)) {
+        const row = document.createElement("div");
+        row.className = "task-tool-row";
+        const tone = c.success === true ? "ok" : c.success === false ? "danger" : "dim";
+        const name = document.createElement("span");
+        name.textContent = c.tool;
+        const pill = document.createElement("span");
+        pill.className = `status-pill tone-${tone}`;
+        pill.textContent = c.success === true ? "OK" : c.success === false ? "ERROR" : "…";
+        row.appendChild(name);
+        row.appendChild(pill);
+        list.appendChild(row);
+      }
+      card.appendChild(list);
+    }
+
+    if (task.files_changed && task.files_changed.length) {
+      const filesTitle = document.createElement("div");
+      filesTitle.className = "task-card-subtitle";
+      filesTitle.textContent = "Archivos modificados";
+      card.appendChild(filesTitle);
+      const ul = document.createElement("ul");
+      ul.className = "task-files";
+      for (const ruta of task.files_changed) {
+        const li = document.createElement("li");
+        li.textContent = ruta;
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+
+    if (task.errors && task.errors.length) {
+      const errTitle = document.createElement("div");
+      errTitle.className = "task-card-subtitle";
+      errTitle.textContent = "Errores";
+      card.appendChild(errTitle);
+      const ul = document.createElement("ul");
+      ul.className = "task-errors";
+      for (const err of task.errors) {
+        const li = document.createElement("li");
+        li.textContent = err;
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+
+    if (task.status === "waiting_input" && task.pending_question) {
+      const askTitle = document.createElement("div");
+      askTitle.className = "task-card-subtitle";
+      askTitle.textContent = "JARVIS necesita una respuesta";
+      card.appendChild(askTitle);
+
+      const question = document.createElement("div");
+      question.className = "task-card-step";
+      question.textContent = task.pending_question;
+      card.appendChild(question);
+
+      const form = document.createElement("form");
+      form.className = "task-input-form";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.placeholder = "Tu respuesta...";
+      const submitBtn = document.createElement("button");
+      submitBtn.type = "submit";
+      submitBtn.className = "quick-action-btn";
+      submitBtn.textContent = "Responder";
+      form.appendChild(input);
+      form.appendChild(submitBtn);
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const texto = input.value.trim();
+        if (!texto) return;
+        call("provide_task_input", texto);
+        input.value = "";
+      });
+      card.appendChild(form);
+    }
+
+    if (TASK_ACTIVE_STATUSES.has(task.status)) {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "quick-action-btn task-cancel-btn";
+      cancelBtn.textContent = "Cancelar tarea";
+      cancelBtn.addEventListener("click", () => call("cancel_current_task"));
+      card.appendChild(cancelBtn);
+    }
+
+    return card;
+  }
+
+  const _AGENT_LOOP_PREFIXES = ["plan.", "error.", "recovery.", "verification."];
+
+  function activityLabel(entry) {
+    if (entry.type && entry.type.startsWith("task.")) {
+      return `[tarea] ${entry.type.slice(5)}`;
+    }
+    if (entry.type && _AGENT_LOOP_PREFIXES.some((p) => entry.type.startsWith(p))) {
+      // Fase Autonomous Engineering Loop: eventos reales de Planner/
+      // ErrorAnalyzer/RecoveryEngine/VerificationEngine — cada uno trae su
+      // propio detalle real (título de paso, causa raíz, acción de
+      // recuperación, veredicto), nunca el shape genérico de tool.*.
+      const detalle =
+        entry.title || entry.root_cause || entry.action || entry.reason || entry.goal || "";
+      return `[agente] ${entry.type}${detalle ? ` — ${detalle}` : ""}`;
+    }
+    if (entry.type && entry.type.endsWith(".started")) {
+      return `${entry.tool || "?"} → iniciando`;
+    }
+    return `${entry.tool || "?"} → ${entry.success ? "OK" : "ERROR"}`;
+  }
+
+  function activityRow(entry) {
+    const row = document.createElement("div");
+    row.className = "activity-row";
+    const time = document.createElement("span");
+    time.className = "activity-time";
+    time.textContent = entry.ts ? new Date(entry.ts).toLocaleTimeString("es-ES", { hour12: false }) : "";
+    const text = document.createElement("span");
+    text.className = "activity-text";
+    text.textContent = activityLabel(entry);
+    row.appendChild(time);
+    row.appendChild(text);
+    return row;
+  }
+
+  function renderActivityFeed(container, entries) {
+    container.innerHTML = "";
+    if (!entries.length) {
+      container.appendChild(emptyRow("Sin actividad todavía."));
+      return;
+    }
+    for (const entry of entries) container.appendChild(activityRow(entry));
+  }
+
+  function prependBoundedRow(container, row, limit) {
+    if (container.querySelector(".empty-hint")) container.innerHTML = "";
+    container.insertBefore(row, container.firstChild);
+    while (container.children.length > limit) container.removeChild(container.lastChild);
+  }
+
+  function terminalRow(entry) {
+    const row = document.createElement("div");
+    row.className = "terminal-row";
+    const line = document.createElement("div");
+    line.className = "terminal-prompt";
+    line.textContent = entry.type && entry.type.endsWith(".started")
+      ? `$ ${(entry.parameters && entry.parameters.comando) || ""}`
+      : `${entry.success ? "✔" : "✘"} ${entry.result || ""}`;
+    row.appendChild(line);
+    return row;
+  }
+
+  async function refreshHome() {
+    try {
+      const filas = (await call("get_system_status")) || [];
+      renderSystemStatus(el.homeSummaryBody, filas);
+    } catch (e) { /* noop */ }
+    try {
+      const current = await call("get_current_task");
+      el.homeCurrentTaskBody.innerHTML = "";
+      el.homeCurrentTaskBody.appendChild(
+        current ? renderTaskCard(current) : emptyRow("No hay ninguna tarea de agente en curso.")
+      );
+    } catch (e) { /* noop */ }
+    try {
+      const activity = (await call("get_recent_activity")) || [];
+      renderActivityFeed(el.homeActivityBody, activity.slice(-30).reverse());
+    } catch (e) { /* noop */ }
+  }
+
+  async function refreshAgentView() {
+    try {
+      const current = await call("get_current_task");
+      el.agentTaskBody.innerHTML = "";
+      el.agentTaskBody.appendChild(
+        current
+          ? renderTaskCard(current)
+          : emptyRow('No hay ninguna tarea de agente en curso — activá "Agente" en el chat para lanzar una.')
+      );
+    } catch (e) { /* noop */ }
+    try {
+      const recent = (await call("get_recent_tasks")) || [];
+      el.agentRecentBody.innerHTML = "";
+      if (!recent.length) {
+        el.agentRecentBody.appendChild(emptyRow("Sin tareas todavía."));
+      } else {
+        for (const task of recent) {
+          const row = document.createElement("div");
+          row.className = "tool-row";
+          const desc = document.createElement("span");
+          desc.className = "tool-name";
+          desc.textContent = task.description;
+          const meta = document.createElement("span");
+          meta.className = "tool-desc";
+          meta.textContent = `${task.iterations} iteración(es)`;
+          const status = document.createElement("span");
+          status.className = `status-pill tone-${TASK_STATUS_TONE[task.status] || "dim"}`;
+          status.textContent = task.status.toUpperCase();
+          row.appendChild(desc);
+          row.appendChild(meta);
+          row.appendChild(status);
+          el.agentRecentBody.appendChild(row);
+        }
+      }
+    } catch (e) { /* noop */ }
+  }
+
+  async function refreshTerminal() {
+    try {
+      const activity = (await call("get_recent_activity")) || [];
+      const comandos = activity.filter((e) => e.tool === "ejecutar_comando");
+      el.terminalBody.innerHTML = "";
+      if (!comandos.length) {
+        el.terminalBody.appendChild(emptyRow("Sin comandos ejecutados todavía."));
+        return;
+      }
+      for (const entry of comandos) el.terminalBody.appendChild(terminalRow(entry));
+    } catch (e) { /* noop */ }
+  }
+
+  let currentFilesPath = "";
+
+  async function refreshFiles(path) {
+    try {
+      const result = await call("list_workspace_files", path || "");
+      el.filesBreadcrumb.textContent = result.path || "";
+      el.filesBody.innerHTML = "";
+      if (result.error) {
+        el.filesBody.appendChild(emptyRow(result.error));
+        return;
+      }
+      currentFilesPath = result.path;
+      if (!result.entries.length) {
+        el.filesBody.appendChild(emptyRow("(carpeta vacía)"));
+        return;
+      }
+      for (const entry of result.entries) {
+        const row = document.createElement("div");
+        row.className = entry.is_dir ? "file-row file-row-dir" : "file-row";
+        row.textContent = `${entry.is_dir ? "📁" : "🗎"} ${entry.name}`;
+        if (entry.is_dir) {
+          row.addEventListener("click", () => refreshFiles(`${currentFilesPath}\\${entry.name}`));
+        }
+        el.filesBody.appendChild(row);
+      }
+    } catch (e) { /* noop */ }
   }
 
   async function refreshHardware() {
@@ -145,7 +519,7 @@
       }
       for (const tool of tools) {
         const row = document.createElement("div");
-        row.className = "tool-row";
+        row.className = "tool-row tool-row-toggle";
         const name = document.createElement("span");
         name.className = "tool-name";
         name.textContent = tool.name;
@@ -155,9 +529,20 @@
         const risk = document.createElement("span");
         risk.className = `status-pill tone-${RISK_TONE[tool.risk] || "dim"}`;
         risk.textContent = tool.risk;
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "toggle-btn";
+        toggle.dataset.on = String(!!tool.enabled);
+        toggle.textContent = tool.enabled ? "HABILITADA" : "DESHABILITADA";
+        toggle.addEventListener("click", async () => {
+          const nuevoEstado = !(toggle.dataset.on === "true");
+          await call("set_tool_enabled", tool.name, nuevoEstado);
+          refreshTools();
+        });
         row.appendChild(name);
         row.appendChild(desc);
         row.appendChild(risk);
+        row.appendChild(toggle);
         el.toolsBody.appendChild(row);
       }
     } catch (e) { /* noop */ }
@@ -259,15 +644,19 @@
       refreshProviders();
       refreshSystemStatus();
       refreshAutostartToggle();
+      refreshHome();
       setInterval(refreshHardware, 2000);
       setInterval(refreshProviders, 5000);
       setInterval(refreshSystemStatus, 5000);
     },
     onShow(panel) {
+      if (panel === "home") refreshHome();
       if (panel === "memory") refreshMemory();
       if (panel === "tools") refreshTools();
       if (panel === "automations") refreshAutomations();
-      if (panel === "agents") refreshAgents();
+      if (panel === "agent") { refreshAgentView(); refreshAgents(); }
+      if (panel === "terminal") refreshTerminal();
+      if (panel === "files") refreshFiles(currentFilesPath);
       if (panel === "status") { refreshProviders(); refreshSystemStatus(); }
       if (panel === "config") refreshAutostartToggle();
     },
@@ -277,6 +666,22 @@
     setHotkeyDisplay(text) {
       if (el.hotkeyDisplay) el.hotkeyDisplay.textContent = text;
       if (el.voiceHotkeyHint) el.voiceHotkeyHint.textContent = `Hotkey: ${text}`;
+    },
+    // Actualizaciones incrementales en vivo (Fase Mission Control): solo se
+    // toca el DOM de la vista realmente abierta — nunca se re-renderiza
+    // todo el historial en cada evento del EventBus.
+    onActivity(entry) {
+      const activeView = document.querySelector(".view.active")?.dataset.view;
+      if (activeView === "home") prependBoundedRow(el.homeActivityBody, activityRow(entry), 60);
+      if (activeView === "terminal" && entry.tool === "ejecutar_comando") {
+        prependBoundedRow(el.terminalBody, terminalRow(entry), 60);
+      }
+    },
+    onTask(task) {
+      if (!task) return;
+      const activeView = document.querySelector(".view.active")?.dataset.view;
+      if (activeView === "agent") refreshAgentView();
+      if (activeView === "home") refreshHome();
     },
   };
 })();

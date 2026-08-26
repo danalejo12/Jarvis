@@ -1,0 +1,183 @@
+"""Migraciones de esquema versionadas.
+
+Antes de esto, `init_db()` era un `CREATE TABLE IF NOT EXISTS` suelto: servía
+mientras el esquema no cambiara nunca, pero el Second Brain agrega tablas y
+una base creada por una versión vieja de JARVIS quedaría a mitad de camino
+sin que nadie se entere.
+
+El contrato es el mínimo que resuelve el problema de verdad:
+
+- Cada migración tiene un `version` entero consecutivo y es **idempotente**.
+- `schema_version` guarda hasta dónde se aplicó, con marca de tiempo.
+- Aplicar migraciones sobre una base ya al día es un no-op.
+- Las migraciones **solo agregan**. Nada de `DROP` ni de `DELETE`: una
+  migración que puede perder datos del usuario no se ejecuta sola.
+
+La migración 1 reproduce el esquema original tal cual (`IF NOT EXISTS`), así
+que una base existente creada antes de este módulo se adopta sin tocar una
+sola fila.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from app.core.logging_setup import get_logger
+
+log = get_logger("migrations")
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: int
+    name: str
+    sql: str
+
+
+_SCHEMA_VERSION_TABLE = """
+CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+);
+"""
+
+_M1_BASELINE = """
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    action TEXT NOT NULL,
+    tool_name TEXT,
+    risk_level INTEGER NOT NULL,
+    parameters TEXT,
+    result TEXT,
+    authorized INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL
+);
+"""
+
+_M2_KNOWLEDGE_GRAPH = """
+CREATE TABLE IF NOT EXISTS knowledge_nodes (
+    node_id TEXT PRIMARY KEY,
+    node_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    layer TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL,
+    importance REAL NOT NULL,
+    provenance TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    embedding TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_verified TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_nodes_key ON knowledge_nodes (node_key);
+CREATE INDEX IF NOT EXISTS idx_knowledge_nodes_type ON knowledge_nodes (entity_type);
+CREATE INDEX IF NOT EXISTS idx_knowledge_nodes_layer ON knowledge_nodes (layer);
+
+CREATE TABLE IF NOT EXISTS knowledge_relations (
+    relation_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    provenance TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE (source_id, target_id, type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_relations_source ON knowledge_relations (source_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_relations_target ON knowledge_relations (target_id);
+"""
+
+
+_M3_DOCUMENTS_AND_CHUNKS = """
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+    document_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    provenance TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    chunk_count INTEGER NOT NULL DEFAULT 0,
+    ingested_at TEXT NOT NULL,
+    UNIQUE (locator)
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_fp ON knowledge_documents (fingerprint);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+    chunk_id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    section TEXT NOT NULL DEFAULT '',
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL,
+    provenance TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    embedding BLOB,
+    embedding_model TEXT,
+    embedding_dim INTEGER,
+    UNIQUE (document_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_document ON knowledge_chunks (document_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_embedded ON knowledge_chunks (embedding_model);
+"""
+
+#: Orden de aplicación. Agregar siempre al final, nunca renumerar.
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(1, "baseline_audit_and_conversations", _M1_BASELINE),
+    Migration(2, "knowledge_graph", _M2_KNOWLEDGE_GRAPH),
+    Migration(3, "documents_and_chunks", _M3_DOCUMENTS_AND_CHUNKS),
+)
+
+LATEST_VERSION = MIGRATIONS[-1].version
+
+
+def current_version(conn: sqlite3.Connection) -> int:
+    """Versión aplicada. `0` si la base nunca vio una migración."""
+    conn.executescript(_SCHEMA_VERSION_TABLE)
+    row = conn.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
+    return int(row["v"]) if row is not None and row["v"] is not None else 0
+
+
+def apply_migrations(conn: sqlite3.Connection) -> list[Migration]:
+    """Aplica las migraciones pendientes en orden. Devuelve las aplicadas
+    (lista vacía si ya estaba al día). Cada migración se registra en
+    `schema_version` en la misma transacción que la ejecuta: si falla a
+    mitad, no queda anotada como aplicada."""
+    desde = current_version(conn)
+    aplicadas: list[Migration] = []
+
+    for migration in MIGRATIONS:
+        if migration.version <= desde:
+            continue
+        log.info("Aplicando migración %d (%s)", migration.version, migration.name)
+        conn.executescript(migration.sql)
+        conn.execute(
+            "INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)",
+            (migration.version, migration.name, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        aplicadas.append(migration)
+
+    if aplicadas:
+        log.info("Esquema actualizado a la versión %d", LATEST_VERSION)
+    return aplicadas

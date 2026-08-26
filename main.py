@@ -5,9 +5,12 @@ import contextlib
 import sys
 from typing import Any, Callable
 
+from app.application.controller import ApplicationController
+from app.agent.runtime import AgentRuntime
 from app.ai.context import ConversationContext
 from app.ai.jarvis_core import JarvisCore
-from app.ai.providers.factory import build_all_configured_providers, get_api_key
+from app.application.events import EventBus
+from app.ai.providers.factory import build_all_configured_providers, get_api_key, model_for
 from app.ai.routing.health import HealthStatus
 from app.ai.routing.router import ModelRouter
 from app.automation.engine import AutomationEngine
@@ -15,14 +18,18 @@ from app.automation.factory import build_automation_engine
 from app.automation.models import Automation
 from app.core.config import Settings, load_settings
 from app.core.logging_setup import get_logger, setup_logging
+from app.core.single_instance import SingleInstanceGuard
 from app.database.db import init_db
 from app.interfaces.stt_provider import SpeechToTextProvider
 from app.interfaces.tts_provider import TextToSpeechProvider
+from app.knowledge.services import build_knowledge_services
+from app.memory.projects import ProjectMemory
 from app.memory.vault import ObsidianVault
 from app.security.confirmation import AutoDenyConfirmationProvider
 from app.security.factory import ConfirmationProvider, build_permission_manager
 from app.security.file_policy import FileAccessPolicy
 from app.tools.agents import DelegateToAgentTool
+from app.tools.introspection import JarvisStatusTool
 from app.tools.registry import build_tool_registry
 from app.tools.vision import ScreenAnalysisTool
 from app.ui.provider_status import ALL_PROVIDER_IDS
@@ -57,15 +64,48 @@ BASE_SYSTEM_PROMPT = (
     "pantalla, pide leer texto de una ventana, o identificar algo visual, "
     "usa 'analizar_pantalla' en vez de decir que no podés verla — se "
     "captura y analiza automáticamente, no hace falta que el usuario "
-    "adjunte nada."
+    "adjunte nada.\n\n"
+    "Tenés un Second Brain: documentos indexados, un grafo de conocimiento y "
+    "notas del usuario. ANTES de responder cualquier cosa sobre sus proyectos, "
+    "documentos, decisiones o datos personales, usá 'consultar_memoria' en vez "
+    "de responder de memoria propia — y si no devuelve nada, decí que no hay "
+    "información guardada sobre eso en vez de inventarla. Cuando respondas con "
+    "información de la memoria, mencioná de qué fuente salió. Si el usuario "
+    "pregunta de dónde sacaste algo, usá 'ver_fuentes'. Para explorar cómo se "
+    "relacionan las cosas que sabés, usá 'explorar_grafo'. Para incorporar un "
+    "archivo o carpeta nuevos a la memoria, usá 'ingerir_documento'.\n\n"
+    "Si te preguntan cómo estás, si estás funcionando, o qué puedes hacer, "
+    "usá 'estado_jarvis' para consultar tu estado y tus capacidades REALES "
+    "en este momento en vez de responder de memoria — nunca afirmes una "
+    "capacidad que esa tool no confirme como disponible."
 )
 
 
-def _build_system_prompt(vault: ObsidianVault) -> str:
+def _build_system_prompt(
+    vault: ObsidianVault, project_memory: "ProjectMemory | None" = None, active_project: str = ""
+) -> str:
+    """System prompt con la memoria que JARVIS ya tiene.
+
+    Second Brain (Fase 1): además del contexto de usuario del vault, se
+    inyecta el contexto del proyecto activo (`ACTIVE_PROJECT`) desde
+    `ProjectMemory`. Ambos son aditivos y silenciosos cuando están vacíos —
+    sin proyecto configurado, o con un proyecto del que todavía no se sabe
+    nada, el prompt es byte por byte el mismo de antes: un encabezado con
+    secciones vacías gasta tokens y le sugiere al modelo que hay
+    información donde no la hay.
+    """
+    bloques = [BASE_SYSTEM_PROMPT]
+
     contexto = vault.load_user_context()
-    if not contexto:
-        return BASE_SYSTEM_PROMPT
-    return f"{BASE_SYSTEM_PROMPT}\n\n## Lo que ya sabes del usuario (memoria)\n\n{contexto}"
+    if contexto:
+        bloques.append(f"## Lo que ya sabes del usuario (memoria)\n\n{contexto}")
+
+    if project_memory is not None and active_project:
+        proyecto = project_memory.context_prompt(active_project)
+        if proyecto:
+            bloques.append(proyecto)
+
+    return "\n\n".join(bloques)
 
 
 async def _chat_loop(core: JarvisCore) -> None:
@@ -121,23 +161,56 @@ async def _run_with_automation_engine(engine: AutomationEngine, main_coro: Any) 
             await engine_task
 
 
-def _build_model_router(settings: Settings, vault: ObsidianVault) -> ModelRouter:
+def _build_model_router(
+    settings: Settings, vault: ObsidianVault, project_memory: "ProjectMemory | None" = None
+) -> ModelRouter:
     """Arma el `ModelRouter` (Fase 10): un `LLMProvider` más desde el punto
     de vista de `JarvisCore` (Dependency Inversion, ARCHITECTURE.md sección
     2) que internamente elige/hace fallback entre todos los proveedores que
     tengan API key configurada, según el tipo de tarea, la capacidad
     registrada y la salud reciente de cada uno."""
-    providers = build_all_configured_providers(settings, system_prompt=_build_system_prompt(vault))
+    providers = build_all_configured_providers(
+        settings,
+        system_prompt=_build_system_prompt(vault, project_memory, settings.active_project),
+    )
     return ModelRouter(providers, primary=settings.llm_provider, cost_mode=settings.ai_cost_mode)
 
 
 def _build_jarvis_core(
-    settings: Settings, vault: ObsidianVault, confirmation: ConfirmationProvider | None = None
+    settings: Settings,
+    vault: ObsidianVault,
+    confirmation: ConfirmationProvider | None = None,
+    event_bus: EventBus | None = None,
+    *,
+    voice_status: Callable[[], bool] | None = None,
+    gui_status: Callable[[], bool] | None = None,
+    current_task: Callable[[], dict[str, Any] | None] | None = None,
 ) -> JarvisCore:
-    provider = _build_model_router(settings, vault)
+    # Second Brain (Fases 1 y 2): una sola construcción de la capa de
+    # conocimiento por core — grafo, vectores, ingestión, RAG y memoria de
+    # proyectos comparten las mismas instancias. `build_knowledge_services`
+    # llama a `init_db()` (idempotente), así que también garantiza que las
+    # tablas existan en cualquier camino de arranque, incluidas las
+    # automatizaciones y las tareas de agente, que construyen su propio core
+    # sin pasar por `main()`.
+    knowledge = build_knowledge_services(settings, vault, event_bus=event_bus)
+    provider = _build_model_router(settings, vault, knowledge.projects)
     context = ConversationContext(settings.database_path)
     file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
-    tools = build_tool_registry(vault, include_blocked=settings.enable_blocked_tools, file_policy=file_policy)
+    # Fase F: GitTool/TestRunnerTool operan por defecto sobre el workspace
+    # configurado (nunca `Path.cwd()` a ciegas — relevante sobre todo
+    # empaquetado, donde el cwd real puede no ser el proyecto del usuario).
+    # `event_bus` es opcional (None en modo CLI/voz y en automatizaciones —
+    # ahí `git.commit_created`/`test.finished` simplemente no se publican,
+    # igual que ya pasa con el resto de los hooks opcionales del proyecto).
+    tools = build_tool_registry(
+        vault,
+        include_blocked=settings.enable_blocked_tools,
+        file_policy=file_policy,
+        workspace_path=settings.workspace_path,
+        event_bus=event_bus,
+        knowledge=knowledge,
+    )
     permissions = build_permission_manager(settings, confirmation=confirmation)
     # delegar_tarea (Fase 9) no vive en build_tool_registry(): a diferencia
     # del resto de las tools, depende del provider y del permission_manager
@@ -154,7 +227,24 @@ def _build_jarvis_core(
     # proveedor con visión, vía el mismo ModelRouter), no solo del vault.
     screen_analysis = ScreenAnalysisTool(screen_capture=ScreenCapture(), vision_provider=provider)
     tools = {**tools, delegate.name: delegate, screen_analysis.name: screen_analysis}
-    return JarvisCore(provider, context, tools=tools, permission_manager=permissions)
+    # estado_jarvis (Sprint de Reliability): `tool_names` se resuelve en
+    # cada ejecución sobre el dict `tools` FINAL (cierre, no una copia) —
+    # incluye esta misma tool y refleja habilitar/deshabilitar en vivo vía
+    # ToolRouter. voice_status/gui_status/current_task son opcionales —
+    # `_run_gui` las conecta para el modo gráfico real; en modo texto/voz
+    # de consola simplemente no aplican (se reporta así, honesto).
+    status_tool = JarvisStatusTool(
+        tool_names=lambda: list(tools.keys()),
+        voice_status=voice_status,
+        gui_status=gui_status,
+        current_task=current_task,
+    )
+    tools = {**tools, status_tool.name: status_tool}
+    return JarvisCore(
+        provider, context, tools=tools, permission_manager=permissions,
+        headroom_enabled=settings.headroom_enabled,
+        model_name=model_for(settings.llm_provider, settings),
+    )
 
 
 def _automation_core_factory(settings: Settings, vault: ObsidianVault) -> Callable[[], JarvisCore]:
@@ -163,6 +253,21 @@ def _automation_core_factory(settings: Settings, vault: ObsidianVault) -> Callab
     autorizar nada, así que cualquier tool que lo requiera se niega sola en
     vez de bloquear el engine para siempre."""
     return lambda: _build_jarvis_core(settings, vault, confirmation=AutoDenyConfirmationProvider())
+
+
+def _agent_task_core_factory(
+    settings: Settings, vault: ObsidianVault, confirmation: Any, event_bus: EventBus | None = None
+) -> Callable[[], JarvisCore]:
+    """Mismo patrón que `_automation_core_factory` (contexto aislado por
+    tarea, vía un `JarvisCore` fresco por ejecución), pero con la
+    confirmación REAL de la sesión de GUI en vez de `AutoDenyConfirmationProvider`
+    — a diferencia de una automatización programada, acá SÍ hay un usuario
+    presente que puede autorizar una tool de riesgo MEDIUM+, así que
+    `WAITING_CONFIRMATION` tiene que ser alcanzable de verdad desde una
+    tarea de agente, no negarse siempre en silencio. `event_bus` (Fase F):
+    mismo bus compartido de `_run_gui`, así que `git.commit_created`/
+    `test.finished` de una tarea de agente también son observables."""
+    return lambda: _build_jarvis_core(settings, vault, confirmation=confirmation, event_bus=event_bus)
 
 
 async def _print_automation_result(automation: Automation, resultado: str) -> None:
@@ -191,7 +296,7 @@ def _build_settings_summary(settings: Settings, tool_count: int) -> list[dict[st
             "title": "CEREBRO",
             "rows": [
                 {"label": "Proveedor primario", "value": settings.llm_provider},
-                {"label": "Modelo", "value": settings.model},
+                {"label": "Modelo", "value": model_for(settings.llm_provider, settings)},
                 {"label": "Modo de costo", "value": settings.ai_cost_mode},
                 {"label": "Proveedores configurados", "value": configurados},
             ],
@@ -251,20 +356,76 @@ def _print_provider_diagnostics(settings: Settings) -> None:
         print("Ningún proveedor configurado — agrega al menos una API key en .env.")
 
 
-def _run_gui(settings: Settings, vault: ObsidianVault, tool_count: int) -> None:
+def _run_gui(
+    settings: Settings,
+    vault: ObsidianVault,
+    tool_count: int,
+    guard: SingleInstanceGuard,
+    *,
+    start_hidden: bool = False,
+) -> None:
+    from app.application.controller import ApplicationController
     from app.ui.gui_confirmation import GuiConfirmationProvider
+    from app.ui.provider_status import build_provider_status
     from app.ui.window import JarvisWindow
 
+    # Mission Control (Fase GUI): un único EventBus compartido entre
+    # ApplicationController, AgentRuntime, y ahora también GitTool/
+    # TestRunnerTool (Fase F) — antes ApplicationController creaba el suyo
+    # propio internamente, así que los eventos task.*/git.*/test.* de una
+    # tarea de agente nunca hubieran llegado a la GUI. Se construye ANTES
+    # que el core para poder pasárselo a `_build_jarvis_core` (que arma las
+    # tools, incluidas GitTool/TestRunnerTool, con ese mismo bus).
+    bus = EventBus()
+
     confirmation = GuiConfirmationProvider()
-    core = _build_jarvis_core(settings, vault, confirmation=confirmation)
     stt = create_stt_provider(settings)
     tts = create_tts_provider(settings)
+    # estado_jarvis (Sprint de Reliability): `window` todavía no existe acá
+    # (necesita `core`, que se construye ahora mismo) — este holder mutable
+    # deja que los callables lazy que le pasamos a `_build_jarvis_core`
+    # empiecen a devolver el estado real de la GUI apenas `window` se arme
+    # más abajo, sin reestructurar el orden de construcción existente.
+    gui_holder: dict[str, Any] = {"window": None}
+    core = _build_jarvis_core(
+        settings, vault, confirmation=confirmation, event_bus=bus,
+        voice_status=lambda: stt is not None and tts is not None,
+        gui_status=lambda: gui_holder["window"] is not None,
+        current_task=lambda: gui_holder["window"].get_current_task() if gui_holder["window"] is not None else None,
+    )
     continuous_listener = ContinuousListener()
     summary = _build_settings_summary(settings, tool_count)
     engine = build_automation_engine(settings, vault, _automation_core_factory(settings, vault))
 
-    window = JarvisWindow(
+    runtime = AgentRuntime(_agent_task_core_factory(settings, vault, confirmation, bus), bus)
+
+    # ApplicationController (Fase 12 Definitiva — Migración a Desktop
+    # Architecture): única puerta de la GUI hacia JarvisCore/Voice/Vision —
+    # ver docs/ARCHITECTURE.md. `provider_status` reusa el mismo router que
+    # ya tiene `core` (Fase 10); `speak` es el mismo TextToSpeechProvider.speak
+    # de siempre, inyectado en vez de que la GUI lo llame directo.
+    def _provider_status() -> list[dict]:
+        router = core.provider
+        if not hasattr(router, "status_report"):
+            router = None
+        return build_provider_status(settings, router)
+
+    controller = ApplicationController(
         core,
+        event_bus=bus,
+        provider_status=_provider_status,
+        confirmation=confirmation,
+        speak=tts.speak if tts is not None else None,
+    )
+    # Fase E (Desktop Access): un segundo lanzamiento de JARVIS.exe no
+    # arranca una segunda GUI — se conecta al puerto de esta instancia y le
+    # pide que se muestre. `guard.acquire()` ya se llamó en `main()` (antes
+    # de toda esta inicialización pesada); acá solo se conecta el callback
+    # real, que recién existe una vez armado el controller.
+    guard.on_activation_requested = controller.show_window
+
+    window = JarvisWindow(
+        controller,
         stt,
         tts,
         settings.push_to_talk_key,
@@ -276,10 +437,16 @@ def _run_gui(settings: Settings, vault: ObsidianVault, tool_count: int) -> None:
         wake_word=settings.wake_word,
         settings=settings,
         vault=vault,
+        agent_runtime=runtime,
         minimize_to_tray=settings.minimize_to_tray,
         global_hotkey=settings.global_hotkey,
+        start_hidden=start_hidden,
     )
-    window.run()
+    gui_holder["window"] = window
+    try:
+        window.run()
+    finally:
+        guard.release()
 
 
 def main() -> None:
@@ -293,6 +460,8 @@ def main() -> None:
     gui_mode = "--gui" in sys.argv
     voice_mode = "--voice" in sys.argv
     providers_mode = "--providers" in sys.argv
+    background_mode = "--background" in sys.argv
+    telegram_mode = "--telegram" in sys.argv
 
     settings = load_settings()
 
@@ -301,6 +470,22 @@ def main() -> None:
         # llamada de red — solo lee la configuración.
         _print_provider_diagnostics(settings)
         return
+
+    # Instancia única (Fase E: Desktop Access) — SOLO para el modo GUI, que
+    # es la experiencia de "aplicación de escritorio" real; los modos
+    # --voice/texto siguen siendo procesos de desarrollo normales, sin este
+    # chequeo. Se hace ANTES de cualquier inicialización pesada (logging/DB/
+    # vault/registro de tools) para que un segundo lanzamiento salga rápido
+    # en vez de repetir todo ese trabajo solo para descartarlo.
+    guard: SingleInstanceGuard | None = None
+    if gui_mode:
+        guard = SingleInstanceGuard(settings.desktop_ipc_port)
+        if not guard.acquire():
+            if not guard.notify_running_instance():
+                print("JARVIS ya está corriendo, pero no se pudo contactar a la instancia existente.")
+            else:
+                print("JARVIS ya está corriendo — mostrando la ventana existente.")
+            return
 
     setup_logging(settings)
     log = get_logger("main")
@@ -312,13 +497,23 @@ def main() -> None:
 
     vault = ObsidianVault(settings.obsidian_vault_path)
     log.info("Vault de memoria configurado en %s", settings.obsidian_vault_path)
-    log.info("Proveedor LLM configurado: %s (modelo: %s)", settings.llm_provider, settings.model)
+    log.info("Proveedor LLM configurado: %s (modelo: %s)", settings.llm_provider, model_for(settings.llm_provider, settings))
 
     # +2: delegar_tarea (Fase 9) y analizar_pantalla (Fase 11), que se
     # agregan en _build_jarvis_core() y no forman parte de
     # build_tool_registry() — ver los comentarios ahí.
     file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
-    tool_count = len(build_tool_registry(vault, include_blocked=settings.enable_blocked_tools, file_policy=file_policy)) + 2
+    # El conteo tiene que incluir las tools de conocimiento (Fase 2), o el
+    # banner de arranque reportaría menos tools de las que el LLM realmente
+    # recibe — un número honesto o ninguno.
+    tool_count = len(
+        build_tool_registry(
+            vault,
+            include_blocked=settings.enable_blocked_tools,
+            file_policy=file_policy,
+            knowledge=build_knowledge_services(settings, vault),
+        )
+    ) + 2
 
     modo = "gráfica" if gui_mode else ("voz" if voice_mode else "texto")
     configurados = ", ".join(sorted(build_all_configured_providers(settings)))
@@ -328,7 +523,7 @@ def main() -> None:
     print(f" Base de datos : {settings.database_path}")
     print(f" Vault         : {settings.obsidian_vault_path}")
     print(f" Logs          : {settings.log_dir}")
-    print(f" LLM primario  : {settings.llm_provider} ({settings.model})")
+    print(f" LLM primario  : {settings.llm_provider} ({model_for(settings.llm_provider, settings)})")
     print(f" Proveedores configurados : {configurados or 'ninguno'}")
     print(f" Modo de costo (AI_COST_MODE) : {settings.ai_cost_mode}")
     print(f" Tools activas : {tool_count}")
@@ -346,7 +541,26 @@ def main() -> None:
 
     if gui_mode:
         log.info("Iniciando interfaz gráfica")
-        _run_gui(settings, vault, tool_count)
+        assert guard is not None  # siempre se arma arriba cuando gui_mode
+        _run_gui(settings, vault, tool_count, guard, start_hidden=background_mode or settings.start_minimized)
+        return
+
+    if telegram_mode:
+        log.info("Iniciando modo Telegram")
+        if not settings.telegram_bot_token:
+            print("Falta TELEGRAM_BOT_TOKEN en .env — el bot de Telegram no puede iniciar.")
+            return
+        core = _build_jarvis_core(settings, vault)
+        from app.interfaces.telegram import TelegramInterface
+        from app.voice.factory import create_stt_provider
+        stt = create_stt_provider(settings)
+        telegram = TelegramInterface(
+            token=settings.telegram_bot_token,
+            controller=ApplicationController(core),
+            stt=stt,
+            allowed_users=list(settings.telegram_allowed_users) if settings.telegram_allowed_users else None,
+        )
+        asyncio.run(telegram.start())
         return
 
     core = _build_jarvis_core(settings, vault)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -132,6 +133,81 @@ async def test_authorize_falls_back_to_flattened_confirm_when_confirm_tool_absen
     assert autorizado is True
     assert len(confirmation.messages) == 1
     assert "escribir_archivo" in confirmation.messages[0]
+
+
+# --- Sprint de Reliability: timeout real sobre una confirmación colgada ----
+# Antes de este fix, `authorize()` esperaba `confirm()`/`confirm_tool()`
+# para siempre — si nadie respondía nunca (usuario ausente, GUI cerrada a
+# medias), el turno entero de `core.think()` quedaba colgado para siempre
+# (ninguna capa por encima tenía su propio timeout). Política real: sin
+# respuesta a tiempo, se deniega — nunca se ejecuta a ciegas.
+
+
+class _NeverRespondingConfirmation:
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    async def confirm(self, message: str) -> bool:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return True  # nunca se alcanza
+
+
+class _NeverRespondingStructuredConfirmation:
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    async def confirm_tool(self, **kwargs: Any) -> bool:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return True  # nunca se alcanza
+
+
+async def test_unanswered_confirmation_times_out_and_denies():
+    confirmation = _NeverRespondingConfirmation()
+    manager = PermissionManager(confirmation, _FakeAudit(), confirmation_timeout_seconds=0.05)
+
+    autorizado = await manager.authorize(_StubTool("escribir_archivo", RiskLevel.MEDIUM))
+
+    assert autorizado is False
+
+
+async def test_unanswered_confirmation_cancels_the_underlying_wait_on_timeout():
+    """No solo devuelve False — cancela la espera real en vez de dejarla
+    huérfana corriendo para siempre en segundo plano."""
+    confirmation = _NeverRespondingConfirmation()
+    manager = PermissionManager(confirmation, _FakeAudit(), confirmation_timeout_seconds=0.05)
+
+    await manager.authorize(_StubTool("escribir_archivo", RiskLevel.MEDIUM))
+    await asyncio.sleep(0)  # deja correr un tick para que la cancelación se propague
+
+    assert confirmation.cancelled is True
+
+
+async def test_unanswered_structured_confirmation_also_times_out():
+    confirmation = _NeverRespondingStructuredConfirmation()
+    manager = PermissionManager(confirmation, _FakeAudit(), confirmation_timeout_seconds=0.05)
+
+    autorizado = await manager.authorize(_StubTool("escribir_archivo", RiskLevel.MEDIUM))
+
+    assert autorizado is False
+
+
+async def test_confirmation_within_the_timeout_still_succeeds():
+    """Regresión: el timeout no debe interferir con una respuesta normal y
+    rápida — sigue funcionando exactamente igual que antes."""
+    confirmation = _FakeConfirmation(answer=True)
+    manager = PermissionManager(confirmation, _FakeAudit(), confirmation_timeout_seconds=5.0)
+
+    autorizado = await manager.authorize(_StubTool("escribir_archivo", RiskLevel.MEDIUM))
+
+    assert autorizado is True
 
 
 def test_log_delegates_to_audit():

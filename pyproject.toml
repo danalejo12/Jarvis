@@ -32,6 +32,18 @@ dev = [
 build = [
     "pyinstaller>=6.0",
 ]
+# Second Brain (Fase 2). Opcionales a propósito: JARVIS arranca y funciona
+# sin ninguna de estas. Sin ellas simplemente no se pueden ingerir esos
+# formatos (el error dice cuál falta y cómo instalarla) y no hay búsqueda
+# vectorial (el RAG usa palabra clave y grafo, y lo informa).
+knowledge = [
+    "pypdf>=4.0",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
+]
+semantic = [
+    "sentence-transformers>=3.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

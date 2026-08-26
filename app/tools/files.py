@@ -104,6 +104,50 @@ class WriteFileTool(Tool):
         ruta.write_text(contenido, encoding="utf-8")
 
 
+class DeleteFileTool(Tool):
+    name = "borrar_archivo"
+    description = "Elimina un archivo del sistema de forma permanente."
+    risk_level = RiskLevel.HIGH
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "ruta": {"type": "string", "description": "Ruta del archivo a eliminar."},
+            "confirmar": {
+                "type": "boolean",
+                "description": "Debe ser true para confirmar la eliminación.",
+            },
+        },
+        "required": ["ruta", "confirmar"],
+    }
+
+    def __init__(self, policy: FileAccessPolicy | None = None) -> None:
+        self._policy = policy or _default_policy()
+
+    def confirmation_details(self, parameters: dict[str, Any]) -> str:
+        try:
+            ruta = self._policy.resolve(parameters["ruta"])
+        except (KeyError, PermissionError):
+            ruta = parameters.get("ruta", "RUTA NO AUTORIZADA")
+        return f"Archivo: {ruta}\nOperacion: ELIMINAR PERMANENTEMENTE"
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        if not kwargs.get("confirmar"):
+            return ToolResult(success=False, error="Debes pasar confirmar=true para eliminar un archivo.")
+        try:
+            ruta = self._policy.resolve(kwargs["ruta"])
+        except PermissionError as exc:
+            return ToolResult(success=False, error=str(exc))
+        if not ruta.exists():
+            return ToolResult(success=False, error=f"No existe el archivo '{ruta}'.")
+        if ruta.is_dir():
+            return ToolResult(success=False, error=f"'{ruta}' es una carpeta. Usa otra herramienta para eliminar carpetas.")
+        try:
+            await asyncio.to_thread(ruta.unlink)
+        except OSError as exc:
+            return ToolResult(success=False, error=str(exc))
+        return ToolResult(success=True, output=f"Archivo eliminado: '{ruta}'.")
+
+
 class ListDirectoryTool(Tool):
     name = "listar_carpeta"
     description = "Lista los archivos y subcarpetas dentro de una carpeta."

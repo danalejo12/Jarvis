@@ -19,4 +19,5 @@ def build_permission_manager(
         confirmation=confirmation or ConsoleConfirmationProvider(),
         audit=AuditLogger(settings.database_path),
         confirm_medium_risk=settings.confirm_medium_risk,
+        confirmation_timeout_seconds=settings.confirmation_timeout_seconds,
     )

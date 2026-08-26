@@ -13,6 +13,8 @@ def _settings(**overrides) -> Settings:
         groq_api_key="",
         openrouter_api_key="",
         anthropic_api_key="",
+        openai_api_key="",
+        openai_model="gpt-4o-mini",
         nvidia_api_key="",
         nvidia_model="meta/llama-3.3-70b-instruct",
         nvidia_base_url="https://integrate.api.nvidia.com/v1",
@@ -41,6 +43,7 @@ def _settings(**overrides) -> Settings:
         log_level="INFO",
         minimize_to_tray=True,
         global_hotkey="<ctrl>+<alt>+j",
+        desktop_ipc_port=48765, start_minimized=False,
     )
     base.update(overrides)
     return Settings(**base)

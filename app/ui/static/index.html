@@ -11,6 +11,18 @@
   <div class="vignette"></div>
   <div class="scanlines"></div>
 
+  <!-- Se muestra desde el instante 0 (antes de que corra ningún JS) y solo
+       se oculta cuando el puente pywebview↔Python está realmente listo
+       (evento "pywebviewready") — sin esto, la ventana ya se ve completa
+       e interactiva mientras WebView2 todavía está inicializando por
+       dentro, y un clic real en ese momento no hace nada: se siente como
+       que la app está "trabada" cuando en realidad todavía está
+       arrancando. -->
+  <div class="boot-overlay" id="bootOverlay">
+    <div class="boot-spinner"></div>
+    <div class="boot-text">Iniciando JARVIS…</div>
+  </div>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">◈</span>
@@ -31,15 +43,36 @@
 
   <div class="body-layout">
     <nav class="sidebar" id="sidebar">
+      <button class="nav-item" data-panel="home"><span class="nav-icon">🏠</span><span>Home</span></button>
       <button class="nav-item active" data-panel="chat"><span class="nav-icon">💬</span><span>Chat</span></button>
-      <button class="nav-item" data-panel="vision"><span class="nav-icon">👁</span><span>Visión</span></button>
-      <button class="nav-item" data-panel="memory"><span class="nav-icon">🗂</span><span>Memoria</span></button>
-      <button class="nav-item" data-panel="tools"><span class="nav-icon">🛠</span><span>Herramientas</span></button>
-      <button class="nav-item" data-panel="automations"><span class="nav-icon">⏱</span><span>Automatizaciones</span></button>
-      <button class="nav-item" data-panel="agents"><span class="nav-icon">🤖</span><span>Agentes</span></button>
-      <button class="nav-item" data-panel="status"><span class="nav-icon">📡</span><span>Estado</span></button>
-      <button class="nav-item" data-panel="config"><span class="nav-icon">⚙</span><span>Configuración</span></button>
+      <button class="nav-item" data-panel="agent"><span class="nav-icon">🤖</span><span>Agent</span></button>
+      <button class="nav-item" data-panel="project"><span class="nav-icon">📁</span><span>Project</span></button>
+      <button class="nav-item" data-panel="tools"><span class="nav-icon">🛠</span><span>Tools</span></button>
+      <button class="nav-item" data-panel="terminal"><span class="nav-icon">⌘</span><span>Terminal</span></button>
+      <button class="nav-item" data-panel="files"><span class="nav-icon">🗎</span><span>Files</span></button>
+      <button class="nav-item" data-panel="memory"><span class="nav-icon">🗂</span><span>Memory</span></button>
+      <button class="nav-item" data-panel="automations"><span class="nav-icon">⏱</span><span>Automation</span></button>
+      <button class="nav-item" data-panel="status"><span class="nav-icon">📡</span><span>System</span></button>
+      <button class="nav-item" data-panel="config"><span class="nav-icon">⚙</span><span>Settings</span></button>
     </nav>
+
+    <section class="view" id="view-home" data-view="home">
+      <div class="panel-page">
+        <h2>Resumen</h2>
+        <div class="home-summary" id="homeSummaryBody"><div class="empty-hint">Cargando…</div></div>
+
+        <h2>Tarea de agente</h2>
+        <div id="homeCurrentTaskBody"><div class="empty-hint">No hay ninguna tarea de agente en curso.</div></div>
+
+        <h2>Acciones rápidas</h2>
+        <div class="quick-actions-row">
+          <button type="button" class="quick-action-btn" id="visionQuickBtn">👁 Analizar pantalla ahora</button>
+        </div>
+
+        <h2>Actividad reciente</h2>
+        <div class="activity-feed" id="homeActivityBody"><div class="empty-hint">Sin actividad todavía.</div></div>
+      </div>
+    </section>
 
     <section class="view active" id="view-chat" data-view="chat">
       <main class="stage">
@@ -104,20 +137,41 @@
 
       <footer class="composer">
         <span class="composer-caret">›</span>
+        <button type="button" class="agent-toggle" id="agentToggle" data-on="false"
+          title="Modo agente: la tarea corre en segundo plano vía AgentRuntime, con plan/pasos visibles en Agent">
+          🤖 Agente
+        </button>
+        <button type="button" class="agent-toggle" id="newChatBtn"
+          title="Nueva conversación: si el chat quedó en ERROR y no se recupera, esto limpia el historial sin reiniciar JARVIS">
+          🗑 Nuevo chat
+        </button>
         <input id="textInput" type="text" placeholder="Escribe un mensaje para JARVIS..." autocomplete="off" />
         <button id="sendBtn" class="send-btn">ENVIAR</button>
       </footer>
     </section>
 
-    <section class="view" id="view-vision" data-view="vision">
+    <section class="view" id="view-agent" data-view="agent">
       <div class="panel-page">
-        <h2>Visión</h2>
-        <p class="panel-desc">
-          JARVIS puede capturar y analizar tu pantalla actual con un modelo de IA con visión —
-          preguntale qué hay abierto, que lea texto de una ventana, o que identifique algo visual.
-          Como cualquier herramienta de riesgo medio, va a pedir tu confirmación antes de capturar.
-        </p>
-        <button type="button" class="quick-action-btn" id="visionQuickBtn">👁 Analizar pantalla ahora</button>
+        <h2>Tarea de agente</h2>
+        <div id="agentTaskBody">
+          <div class="empty-hint">No hay ninguna tarea de agente en curso — activá "Agente" en el chat para lanzar una.</div>
+        </div>
+
+        <h2>Tareas recientes</h2>
+        <div id="agentRecentBody"><div class="empty-hint">Sin tareas todavía.</div></div>
+
+        <h2>Agentes disponibles para delegar</h2>
+        <div id="agentsBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-project" data-view="project">
+      <div class="panel-page">
+        <h2>Proyecto</h2>
+        <div class="empty-hint">Integración con un índice de proyecto no está disponible todavía.</div>
+
+        <h2>Diff</h2>
+        <div class="empty-hint">Integración con Git no está disponible todavía.</div>
       </div>
     </section>
 
@@ -131,7 +185,25 @@
     <section class="view" id="view-tools" data-view="tools">
       <div class="panel-page">
         <h2>Herramientas</h2>
+        <p class="panel-desc">Deshabilitar una herramienta la corta antes de que el router de tools evalúe permisos.</p>
         <div id="toolsBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-terminal" data-view="terminal">
+      <div class="panel-page">
+        <h2>Terminal</h2>
+        <p class="panel-desc">Registro real de comandos ejecutados por JARVIS — no es una terminal interactiva en vivo.</p>
+        <div class="terminal-log" id="terminalBody"><div class="empty-hint">Sin comandos ejecutados todavía.</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-files" data-view="files">
+      <div class="panel-page">
+        <h2>Archivos</h2>
+        <p class="panel-desc">Explorador de solo lectura, acotado al workspace configurado.</p>
+        <div class="files-breadcrumb" id="filesBreadcrumb"></div>
+        <div class="files-tree" id="filesBody"><div class="empty-hint">Cargando…</div></div>
       </div>
     </section>
 
@@ -139,13 +211,6 @@
       <div class="panel-page">
         <h2>Automatizaciones</h2>
         <div id="automationsBody"><div class="empty-hint">Cargando…</div></div>
-      </div>
-    </section>
-
-    <section class="view" id="view-agents" data-view="agents">
-      <div class="panel-page">
-        <h2>Agentes especializados</h2>
-        <div id="agentsBody"><div class="empty-hint">Cargando…</div></div>
       </div>
     </section>
 
@@ -183,9 +248,19 @@
       <div class="modal-message" id="confirmMessage"></div>
       <div class="modal-params" id="confirmParams" hidden></div>
       <div class="modal-actions">
+        <button class="modal-btn cancel" id="confirmCancel" title="Negar y además cancelar la tarea de agente activa">CANCELAR TODO</button>
         <button class="modal-btn deny" id="confirmDeny">NEGAR</button>
         <button class="modal-btn allow" id="confirmAllow">AUTORIZAR</button>
       </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <div class="modal-backdrop" id="quickBarBackdrop">
+    <div class="quick-bar" id="quickBar">
+      <span class="quick-bar-mark">JARVIS</span>
+      <input id="quickBarInput" type="text" placeholder="Analizar mi proyecto, revisar el sistema, escuchar…" autocomplete="off" />
     </div>
   </div>
 

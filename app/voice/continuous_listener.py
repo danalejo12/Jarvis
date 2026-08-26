@@ -7,6 +7,10 @@ from typing import Callable
 import numpy as np
 import sounddevice as sd
 
+from app.core.logging_setup import get_logger
+
+log = get_logger("jarvis.voice.mic")
+
 SAMPLE_RATE = 16000  # Whisper espera audio a 16 kHz mono.
 DEFAULT_SILENCE_THRESHOLD = 0.02
 DEFAULT_SILENCE_DURATION = 1.0
@@ -57,14 +61,26 @@ class ContinuousListener:
         Devuelve un array vacío si se canceló antes de detectar voz.
         Bloqueante — llamar desde un hilo aparte (ej. `asyncio.to_thread`).
         """
+        try:
+            device_info = sd.query_devices(kind="input")
+            log.info(
+                "MIC: escuchando desde '%s' @ %dHz (umbral=%.3f)",
+                device_info.get("name", "?"), self._sample_rate, self._silence_threshold,
+            )
+        except Exception:
+            log.warning("MIC: no se pudo consultar el dispositivo de entrada por defecto", exc_info=True)
+
         frames: list[np.ndarray] = []
         done = threading.Event()
         state: dict[str, object] = {"speaking": False, "silence_since": None, "start": None}
+        peak_energy_seen = 0.0
 
         def on_audio(indata: np.ndarray, frame_count: int, time_info: object, status: object) -> None:
+            nonlocal peak_energy_seen
             if done.is_set():
                 return
             energy = float(np.sqrt(np.mean(np.square(indata))))
+            peak_energy_seen = max(peak_energy_seen, energy)
             if on_level is not None:
                 on_level(energy)
             now = time.monotonic()
@@ -93,6 +109,24 @@ class ContinuousListener:
             while not done.is_set() and not stop_event.is_set():
                 done.wait(timeout=_POLL_INTERVAL)
 
-        if stop_event.is_set() or not frames:
+        if not frames:
+            if stop_event.is_set():
+                log.info("MIC: escucha detenida por el usuario antes de detectar voz, peak_visto=%.4f", peak_energy_seen)
+            else:
+                log.info(
+                    "MIC: sin voz detectada (peak_visto=%.4f, umbral=%.3f) — %s",
+                    peak_energy_seen, self._silence_threshold,
+                    "hubo algo de audio pero por debajo del umbral" if peak_energy_seen > 0.005 else "silencio total, revisa que el mic no esté muteado",
+                )
             return np.zeros(0, dtype=np.float32)
-        return np.concatenate(frames, axis=0).flatten()
+        if stop_event.is_set():
+            # El usuario apagó el toggle a mitad de una frase (típicamente
+            # porque no estaba seguro de si lo estaba escuchando y volvió a
+            # clickear el micrófono) — verificado en vivo: esto NO debe
+            # descartar lo ya capturado, porque casi siempre había una
+            # oración real en curso, no un "cancelar" intencional.
+            log.info("MIC: toggle apagado a mitad de frase, se transcribe igual lo ya capturado")
+        audio = np.concatenate(frames, axis=0).flatten()
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        log.info("MIC: frase capturada — %.2fs, peak=%.4f", audio.size / self._sample_rate, peak)
+        return audio

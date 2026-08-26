@@ -352,6 +352,184 @@ async def test_on_tool_start_does_not_fire_when_permission_denied(context):
     assert started == []
 
 
+@pytest.mark.asyncio
+async def test_on_tool_finished_fires_after_execution_with_success_and_content(context):
+    tool_call = ToolCall(id="call_1", name="echo", input={"text": "ping"})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="listo"),
+        ]
+    )
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()})
+    finished: list[tuple[str, bool, str]] = []
+
+    async def _on_finished(tool_name: str, success: bool, result: str) -> None:
+        finished.append((tool_name, success, result))
+
+    core.on_tool_finished = _on_finished
+
+    await core.think("usa echo con ping")
+
+    assert finished == [("echo", True, "ping")]
+
+
+@pytest.mark.asyncio
+async def test_on_tool_finished_reports_failure_for_a_failing_tool(context):
+    tool_call = ToolCall(id="call_1", name="boom", input={})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="fallo reportado"),
+        ]
+    )
+    core = JarvisCore(provider, context, tools={"boom": _FailingTool()})
+    finished: list[tuple[str, bool, str]] = []
+
+    async def _on_finished(tool_name: str, success: bool, result: str) -> None:
+        finished.append((tool_name, success, result))
+
+    core.on_tool_finished = _on_finished
+
+    await core.think("usa boom")
+
+    assert len(finished) == 1
+    assert finished[0][0] == "boom"
+    assert finished[0][1] is False
+
+
+class _MediumRiskTool(Tool):
+    name = "escribir_algo"
+    description = "Tool de prueba con riesgo MEDIUM"
+    risk_level = RiskLevel.MEDIUM
+    input_schema = {"type": "object", "properties": {}}
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        return ToolResult(success=True, output="hecho")
+
+
+@pytest.mark.asyncio
+async def test_on_confirmation_pending_and_resolved_fire_for_medium_risk_tool(context):
+    tool_call = ToolCall(id="call_1", name="escribir_algo", input={})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="listo"),
+        ]
+    )
+    permissions = _FakePermissionManager(authorized=True)
+    core = JarvisCore(provider, context, tools={"escribir_algo": _MediumRiskTool()}, permission_manager=permissions)
+    pending: list[tuple[str, dict]] = []
+    resolved: list[tuple[str, bool]] = []
+
+    async def _on_pending(tool_name: str, parameters: dict) -> None:
+        pending.append((tool_name, parameters))
+
+    async def _on_resolved(tool_name: str, authorized: bool) -> None:
+        resolved.append((tool_name, authorized))
+
+    core.on_confirmation_pending = _on_pending
+    core.on_confirmation_resolved = _on_resolved
+
+    await core.think("usa escribir_algo")
+
+    assert pending == [("escribir_algo", {})]
+    assert resolved == [("escribir_algo", True)]
+
+
+@pytest.mark.asyncio
+async def test_on_confirmation_resolved_reports_denial(context):
+    tool_call = ToolCall(id="call_1", name="escribir_algo", input={})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="denegado"),
+        ]
+    )
+    permissions = _FakePermissionManager(authorized=False)
+    core = JarvisCore(provider, context, tools={"escribir_algo": _MediumRiskTool()}, permission_manager=permissions)
+    resolved: list[tuple[str, bool]] = []
+
+    async def _on_resolved(tool_name: str, authorized: bool) -> None:
+        resolved.append((tool_name, authorized))
+
+    core.on_confirmation_resolved = _on_resolved
+
+    await core.think("usa escribir_algo")
+
+    assert resolved == [("escribir_algo", False)]
+
+
+@pytest.mark.asyncio
+async def test_on_confirmation_pending_does_not_fire_for_safe_risk_tools(context):
+    tool_call = ToolCall(id="call_1", name="echo", input={"text": "hola"})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="listo"),
+        ]
+    )
+    core = JarvisCore(provider, context, tools={"echo": _EchoTool()})
+    pending: list[tuple[str, dict]] = []
+
+    async def _on_pending(tool_name: str, parameters: dict) -> None:
+        pending.append((tool_name, parameters))
+
+    core.on_confirmation_pending = _on_pending
+
+    await core.think("usa echo con hola")
+
+    assert pending == []
+
+
+@pytest.mark.asyncio
+async def test_on_confirmation_pending_does_not_fire_without_permission_manager(context):
+    tool_call = ToolCall(id="call_1", name="escribir_algo", input={})
+    provider = _StubProvider(
+        [
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content="listo"),
+        ]
+    )
+    core = JarvisCore(provider, context, tools={"escribir_algo": _MediumRiskTool()})  # sin permission_manager
+    pending: list[tuple[str, dict]] = []
+
+    async def _on_pending(tool_name: str, parameters: dict) -> None:
+        pending.append((tool_name, parameters))
+
+    core.on_confirmation_pending = _on_pending
+
+    await core.think("usa escribir_algo")
+
+    assert pending == []
+
+
+def test_tool_router_exposes_the_real_router_used_internally(context):
+    core = JarvisCore(_StubProvider([]), context, tools={"echo": _EchoTool()})
+
+    assert core.tool_router.has("echo") is True
+    assert core.tool_router.list_tools() == list(core.tools.values())
+
+
+async def test_new_chat_clears_the_history_sent_to_the_llm(context):
+    core = JarvisCore(_StubProvider([LLMResponse(content="hola")]), context)
+    await core.think("primer mensaje")
+    assert context.messages != []
+
+    core.new_chat()
+
+    assert context.messages == []
+
+
+async def test_new_chat_does_not_affect_tools_or_provider(context):
+    core = JarvisCore(_StubProvider([]), context, tools={"echo": _EchoTool()})
+
+    core.new_chat()
+
+    assert core.tool_router.has("echo") is True
+    assert core.provider is not None
+
+
 class _UnavailableProvider(LLMProvider):
     """Simula que el `ModelRouter` agotó todos los proveedores (Fase 12,
     modo degradado) — a diferencia de `ConversationValidationError`, que es

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
+from app.tools.process_utils import run_subprocess
 
 DEFAULT_TIMEOUT_SECONDS = 30
 
@@ -41,25 +41,21 @@ class RunCommandTool(Tool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         comando = kwargs["comando"]
-        proceso = await asyncio.create_subprocess_exec(
-            "powershell",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            comando,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        # Fase F: la ejecución real (timeout + cancelación matando el
+        # proceso real, nunca huérfano) vive en app.tools.process_utils,
+        # compartida con GitTool/TestRunnerTool — mismo comportamiento que
+        # antes, ya no duplicado acá.
+        resultado = await run_subprocess(
+            "powershell", "-NoProfile", "-NonInteractive", "-Command", comando,
+            timeout_seconds=self._timeout_seconds,
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(proceso.communicate(), timeout=self._timeout_seconds)
-        except TimeoutError:
-            proceso.kill()
+        if resultado.timed_out:
             return ToolResult(
                 success=False, error=f"El comando superó el timeout de {self._timeout_seconds}s."
             )
 
-        salida = stdout.decode("utf-8", errors="replace").strip()
-        error = stderr.decode("utf-8", errors="replace").strip()
-        if proceso.returncode != 0:
-            return ToolResult(success=False, error=error or f"Código de salida {proceso.returncode}")
+        salida = resultado.stdout.strip()
+        error = resultado.stderr.strip()
+        if resultado.returncode != 0:
+            return ToolResult(success=False, error=error or f"Código de salida {resultado.returncode}")
         return ToolResult(success=True, output=salida or "(sin salida)")

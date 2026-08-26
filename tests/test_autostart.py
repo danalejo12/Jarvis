@@ -72,3 +72,34 @@ def test_enable_stores_the_exact_exe_path(test_key):
         value, _ = winreg.QueryValueEx(key, "JARVIS")
 
     assert value == r"C:\Program Files\JARVIS\JARVIS.exe"
+
+
+def _count_values(root: int, key_path: str) -> int:
+    try:
+        with winreg.OpenKey(root, key_path, 0, winreg.KEY_READ) as key:
+            _, count, _ = winreg.QueryInfoKey(key)
+            return count
+    except FileNotFoundError:
+        return 0
+
+
+def test_enable_disable_enable_never_creates_duplicate_entries(test_key):
+    """Pedido explícito de Fase E: enable / disable / enable de nuevo no
+    debe dejar más de un valor bajo la clave Run — `SetValueEx` sobreescribe
+    el mismo nombre de valor ("JARVIS"), nunca agrega uno nuevo."""
+    enable_autostart(r"C:\JARVIS\JARVIS.exe", **test_key)
+    disable_autostart(**test_key)
+    enable_autostart(r"C:\JARVIS\JARVIS.exe", **test_key)
+
+    assert _count_values(test_key["root"], test_key["key_path"]) == 1
+    assert is_autostart_enabled(**test_key) is True
+
+
+def test_enable_twice_with_different_paths_still_leaves_a_single_value(test_key):
+    enable_autostart(r"C:\old\JARVIS.exe", **test_key)
+    enable_autostart(r"C:\new\JARVIS.exe", **test_key)
+
+    assert _count_values(test_key["root"], test_key["key_path"]) == 1
+    with winreg.OpenKey(test_key["root"], test_key["key_path"], 0, winreg.KEY_READ) as key:
+        value, _ = winreg.QueryValueEx(key, "JARVIS")
+    assert value == r"C:\new\JARVIS.exe"

@@ -30,10 +30,16 @@
     confirmParams: document.getElementById("confirmParams"),
     confirmAllow: document.getElementById("confirmAllow"),
     confirmDeny: document.getElementById("confirmDeny"),
+    confirmCancel: document.getElementById("confirmCancel"),
     autostartBackdrop: document.getElementById("autostartBackdrop"),
     autostartYes: document.getElementById("autostartYes"),
     autostartNo: document.getElementById("autostartNo"),
     settingsBody: document.getElementById("settingsBody"),
+    agentToggle: document.getElementById("agentToggle"),
+    newChatBtn: document.getElementById("newChatBtn"),
+    toastStack: document.getElementById("toastStack"),
+    quickBarBackdrop: document.getElementById("quickBarBackdrop"),
+    quickBarInput: document.getElementById("quickBarInput"),
   };
 
   let pushToTalkKey = "F9";
@@ -42,6 +48,7 @@
   let wakeWord = "jarvis";
   let listeningModeOn = false;
   let pendingConfirmId = null;
+  let agentModeOn = false;
   let apiReady = false;
   const callQueue = [];
 
@@ -63,6 +70,12 @@
       window.pywebview.api[method](...args);
     }
     window.dispatchEvent(new Event("jarvis-api-ready"));
+    // Fase G: recién acá el puente Python↔JS está realmente listo — antes
+    // de esto, la ventana podía verse completa mientras un clic real no
+    // hacía nada (WebView2 todavía inicializando por dentro). El overlay
+    // de arranque se queda visible hasta este momento, nunca antes.
+    const bootOverlay = document.getElementById("bootOverlay");
+    if (bootOverlay) bootOverlay.classList.add("hidden");
   });
 
   // --- API pública que llama Python (JarvisWindow._push) --------------
@@ -95,13 +108,32 @@
           if (window.jarvisPanels) window.jarvisPanels.show(payload);
           break;
         case "promptAutostart":
+          closeQuickBar();
           el.autostartBackdrop.classList.add("open");
+          break;
+        case "activity":
+          if (window.jarvisPanels) window.jarvisPanels.onActivity(payload);
+          break;
+        case "task":
+          if (window.jarvisPanels) window.jarvisPanels.onTask(payload);
+          maybeToastForTask(payload);
+          break;
+        case "clearChat":
+          el.log.innerHTML = "";
+          break;
+        case "activateAgentComposer":
+          setAgentMode(true);
+          el.textInput.focus();
+          break;
+        case "voiceStage":
+          onVoiceStage(payload);
           break;
         default:
           console.warn("Evento desconocido:", event, payload);
       }
     },
     showConfirm(requestId, message) {
+      closeQuickBar();
       pendingConfirmId = requestId;
       el.confirmTitle.textContent = "⚠ CONFIRMACIÓN REQUERIDA";
       el.confirmRiskBadge.hidden = true;
@@ -135,8 +167,8 @@
     listeningModeOn = !!enabled;
     el.micBtn.classList.toggle("active", listeningModeOn);
     el.micBtn.title = listeningModeOn
-      ? `Escucha activa — decí "${wakeWord}" para hablarme (clic para apagar)`
-      : `Activar escucha por voz — decí "${wakeWord}" para hablarme`;
+      ? "Escuchando — hablá cuando quieras (clic para apagar)"
+      : "Activar escucha por voz — un solo clic la deja prendida";
     el.hint.textContent = hintFor(currentState());
   }
 
@@ -174,19 +206,20 @@
     el.statusText.textContent = label;
     el.stateLabel.textContent = label;
     el.hint.textContent = hintFor(known);
+    if (known === "error") showToast(detail ? `Error: ${detail}` : "Ocurrió un error.", "danger");
   }
 
   function hintFor(state) {
     switch (state) {
       case "idle":
-        if (listeningModeOn) return `Escucha activa — decí "${wakeWord}" para hablarme, o escribe abajo`;
+        if (listeningModeOn) return "Escuchando — hablá cuando quieras (no hace falta volver a clickear)";
         if (wakeWordEnabled) return `Activá el micrófono 🎙 o mantén ${pushToTalkKey} para hablar`;
         return voiceEnabled
           ? `Escribe un mensaje, o mantén ${pushToTalkKey} para hablar`
           : "Escribe un mensaje para JARVIS";
       case "ready":
         return listeningModeOn
-          ? `Escuchando en segundo plano — decí "${wakeWord}" para hablarme`
+          ? "Escuchando — hablá cuando quieras"
           : `Mantén presionada ${pushToTalkKey} para hablar`;
       case "listening":
         return listeningModeOn ? "Te escucho..." : `Escuchando... suelta ${pushToTalkKey} para terminar`;
@@ -231,6 +264,32 @@
     core.classList.add("word-pulse");
   }
 
+  // --- Sub-estados de voz (Fase G: Voice UX / STT Feedback) ---------------
+  // Traduce cada etapa real del pipeline de voz (nunca inventada — cada una
+  // viene de una señal real: VAD, inicio/fin de transcripción real de
+  // Whisper) a una pista visible. "transcription_empty" usa un toast (no
+  // solo el hint) porque el hint se pisa casi de inmediato con el próximo
+  // cambio de estado (LISTENING -> IDLE) — el toast persiste igual.
+
+  const VOICE_STAGE_HINTS = {
+    audio_detected: "Te escucho…",
+    transcribing: "Transcribiendo…",
+    transcription_empty: "No te escuché bien — probá de nuevo.",
+  };
+
+  function onVoiceStage(payload) {
+    const stage = payload && payload.stage;
+    if (stage === "transcription_ready") {
+      if (payload.text) el.hint.textContent = `📝 "${payload.text}"`;
+      return;
+    }
+    const hint = VOICE_STAGE_HINTS[stage];
+    if (hint) el.hint.textContent = hint;
+    if (stage === "transcription_empty") {
+      showToast("No te escuché bien — probá de nuevo.", "warn");
+    }
+  }
+
   // --- Consola / mensajes -------------------------------------------
 
   const ROLE_LABEL = { user: "TÚ", assistant: "JARVIS", system: "SISTEMA", automation: "🔔 AUTOMATIZACIÓN" };
@@ -267,13 +326,47 @@
     const text = el.textInput.value.trim();
     if (!text) return;
     el.textInput.value = "";
+    if (agentModeOn) {
+      submitAgentTask(text);
+      return;
+    }
     callApi("submit_text", text);
   }
   window.jarvisSubmitText = submitText; // usado por panels.js (botones rápidos)
 
+  async function submitAgentTask(description) {
+    addMessage("user", description);
+    const result = await callApi("start_task", description);
+    if (result && result.error) {
+      addMessage("system", `No se pudo iniciar la tarea: ${result.error}`);
+      return;
+    }
+    showToast(`Tarea de agente iniciada: ${description}`, "dim");
+    if (window.jarvisPanels) window.jarvisPanels.onTask(result);
+    window.jarvisShowPanel("agent");
+  }
+
   el.sendBtn.addEventListener("click", submitText);
   el.textInput.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") submitText();
+  });
+
+  // --- Toggle "Agente" (Mission Control): con el toggle activo, enviar un
+  // mensaje lanza una Task real vía AgentRuntime en vez de un turno normal
+  // de chat — el chat sigue funcionando exactamente igual sin el toggle.
+  function setAgentMode(enabled) {
+    agentModeOn = enabled;
+    el.agentToggle.dataset.on = String(agentModeOn);
+    el.textInput.placeholder = agentModeOn
+      ? "Describí la tarea para el agente..."
+      : "Escribe un mensaje para JARVIS...";
+  }
+
+  el.agentToggle?.addEventListener("click", () => setAgentMode(!agentModeOn));
+
+  el.newChatBtn?.addEventListener("click", () => {
+    callApi("new_chat");
+    showToast("Nueva conversación — historial limpio.", "ok");
   });
 
   // --- Navegación por sidebar --------------------------------------------
@@ -321,6 +414,7 @@
   const RISK_LABELS = { 0: "SAFE", 1: "LOW", 2: "MEDIUM", 3: "HIGH", 4: "BLOCKED" };
 
   function showConfirmStructured(payload) {
+    closeQuickBar();
     pendingConfirmId = payload.requestId;
     el.confirmTitle.textContent = `⚠ ${payload.toolName}`;
     el.confirmRiskBadge.hidden = false;
@@ -359,8 +453,46 @@
     el.body.classList.remove("confirm-open");
   }
 
+  function cancelConfirm() {
+    if (pendingConfirmId === null) return;
+    // Distinto de NEGAR: además de negar esta acción puntual, corta la
+    // tarea de agente activa si hay una — "pará todo" en vez de "seguí
+    // sin esto" (composición ya hecha del lado de Python).
+    callApi("cancel_confirmation", pendingConfirmId);
+    pendingConfirmId = null;
+    el.body.classList.remove("confirm-open");
+  }
+
   el.confirmAllow.addEventListener("click", () => resolveConfirm(true));
   el.confirmDeny.addEventListener("click", () => resolveConfirm(false));
+  el.confirmCancel?.addEventListener("click", cancelConfirm);
+
+  // --- Notificaciones no intrusivas (toast) -----------------------------
+
+  function showToast(text, tone) {
+    if (!el.toastStack) return;
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${tone || "dim"}`;
+    toast.textContent = text;
+    el.toastStack.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add("show"));
+    setTimeout(() => {
+      toast.classList.remove("show");
+      setTimeout(() => toast.remove(), 300);
+    }, 4500);
+  }
+  window.jarvisShowToast = showToast; // usado por panels.js
+
+  const _toastedTaskStatus = {};
+
+  function maybeToastForTask(task) {
+    if (!task || !task.task_id) return;
+    if (_toastedTaskStatus[task.task_id] === task.status) return;
+    _toastedTaskStatus[task.task_id] = task.status;
+    if (task.status === "completed") showToast(`Tarea completada: ${task.description}`, "ok");
+    else if (task.status === "failed") showToast(`Tarea falló: ${task.description}`, "danger");
+    else if (task.status === "cancelled") showToast(`Tarea cancelada: ${task.description}`, "warn");
+  }
 
   // --- Prompt de autostart (primer arranque) -------------------------------
 
@@ -373,6 +505,59 @@
   el.autostartYes.addEventListener("click", () => resolveAutostartPrompt(true));
   el.autostartNo.addEventListener("click", () => resolveAutostartPrompt(false));
 
+  // --- Quick command (Fase E: Desktop Access) -----------------------------
+  // Overlay liviano (Ctrl+K) dentro de la MISMA ventana — no es un segundo
+  // hotkey global ni una segunda ventana: es un atajo de teclado normal de
+  // página web, activo solo mientras JARVIS ya tiene el foco. Envía el
+  // texto tal cual a `quick_command` (misma abstracción que el compositor
+  // principal, `ApplicationController.send_message`) — no interpreta ni
+  // reescribe el comando.
+
+  function isAnyModalOpen() {
+    return el.body.classList.contains("confirm-open") || el.autostartBackdrop.classList.contains("open");
+  }
+
+  function openQuickBar() {
+    if (isAnyModalOpen()) return;
+    el.quickBarInput.value = "";
+    el.quickBarBackdrop.classList.add("open");
+    el.quickBarInput.focus();
+  }
+
+  function closeQuickBar() {
+    el.quickBarBackdrop.classList.remove("open");
+  }
+
+  function submitQuickCommand() {
+    const text = el.quickBarInput.value.trim();
+    if (!text) {
+      closeQuickBar();
+      return;
+    }
+    callApi("quick_command", text);
+    closeQuickBar();
+  }
+
+  document.addEventListener("keydown", (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      if (el.quickBarBackdrop.classList.contains("open")) {
+        closeQuickBar();
+      } else {
+        openQuickBar();
+      }
+    }
+  });
+
+  el.quickBarInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") submitQuickCommand();
+    if (ev.key === "Escape") closeQuickBar();
+  });
+
+  el.quickBarBackdrop.addEventListener("click", (ev) => {
+    if (ev.target === el.quickBarBackdrop) closeQuickBar();
+  });
+
   // --- Campo de partículas (decorativo, reacciona al estado) -----------
 
   function initParticles() {
@@ -380,7 +565,9 @@
     const ctx = canvas.getContext("2d");
     let w, h, dpr;
     const particles = [];
-    const COUNT = 46;
+    // Atenuado (Fase Mission Control): menos partículas y brillo más bajo
+    // — sigue reaccionando al estado real, pero sin el efecto "gaming".
+    const COUNT = 26;
 
     function resize() {
       dpr = window.devicePixelRatio || 1;
@@ -429,13 +616,13 @@
         const r = p.radius + Math.sin(p.wobble) * 6;
         const x = cx + Math.cos(p.angle) * r;
         const y = cy + Math.sin(p.angle) * r * 0.72;
-        const alpha = 0.15 + Math.abs(Math.sin(p.wobble)) * 0.35;
+        const alpha = 0.1 + Math.abs(Math.sin(p.wobble)) * 0.22;
 
         ctx.beginPath();
         ctx.arc(x, y, p.size, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.globalAlpha = alpha;
-        ctx.shadowBlur = 8;
+        ctx.shadowBlur = 4;
         ctx.shadowColor = color;
         ctx.fill();
       }

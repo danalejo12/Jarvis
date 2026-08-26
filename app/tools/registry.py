@@ -2,19 +2,27 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.application.events import EventBus
 from app.interfaces.tool import RiskLevel, Tool
+from app.knowledge.services import KnowledgeServices
 from app.memory.vault import ObsidianVault
 from app.security.file_policy import FileAccessPolicy
 from app.tools.apps import CloseAppTool, ListRunningAppsTool, OpenAppTool
-from app.tools.automation import CreateAutomationTool, ListAutomationsTool, ToggleAutomationTool
-from app.tools.files import ListDirectoryTool, ReadFileTool, WriteFileTool
+from app.tools.ask_user import AskUserTool
+from app.tools.automation import CreateAutomationTool, EditAutomationTool, ListAutomationsTool, ToggleAutomationTool
+from app.tools.files import DeleteFileTool, ListDirectoryTool, ReadFileTool, WriteFileTool
+from app.tools.git import GitTool
+from app.tools.knowledge import build_knowledge_tools
 from app.tools.memory import ListNotesTool, ReadNoteTool, SaveNoteTool, SearchNotesTool
+from app.tools.plugin_loader import load_plugins
+from app.tools.startup import StartupControlTool
 from app.tools.system import SystemInfoTool
 from app.tools.terminal import RunCommandTool
+from app.tools.test_runner import TestRunnerTool
 from app.tools.windows import ListWindowsTool, WindowActionTool
 
 
-def _base_tools(file_policy: FileAccessPolicy) -> tuple[Tool, ...]:
+def _base_tools(file_policy: FileAccessPolicy, workspace_path: Path, event_bus: EventBus | None) -> tuple[Tool, ...]:
     return (
         OpenAppTool(),
         CloseAppTool(),
@@ -23,9 +31,14 @@ def _base_tools(file_policy: FileAccessPolicy) -> tuple[Tool, ...]:
         WindowActionTool(),
         ReadFileTool(file_policy),
         WriteFileTool(file_policy),
+        DeleteFileTool(file_policy),
         ListDirectoryTool(file_policy),
         SystemInfoTool(),
         RunCommandTool(),
+        GitTool(file_policy, workspace_path, event_bus=event_bus),
+        TestRunnerTool(file_policy, workspace_path, event_bus=event_bus),
+        StartupControlTool(),
+        AskUserTool(),
     )
 
 
@@ -41,13 +54,19 @@ def _memory_tools(vault: ObsidianVault) -> tuple[Tool, ...]:
 def _automation_tools(vault: ObsidianVault) -> tuple[Tool, ...]:
     return (
         CreateAutomationTool(vault),
+        EditAutomationTool(vault),
         ListAutomationsTool(vault),
         ToggleAutomationTool(vault),
     )
 
 
 def build_tool_registry(
-    vault: ObsidianVault, include_blocked: bool = False, file_policy: FileAccessPolicy | None = None
+    vault: ObsidianVault,
+    include_blocked: bool = False,
+    file_policy: FileAccessPolicy | None = None,
+    workspace_path: Path | None = None,
+    event_bus: EventBus | None = None,
+    knowledge: KnowledgeServices | None = None,
 ) -> dict[str, Tool]:
     """Construye el registro de tools que `JarvisCore` expone al LLM.
 
@@ -58,9 +77,35 @@ def build_tool_registry(
     necesite puede habilitarlas explícitamente con `include_blocked=True`
     (`ENABLE_BLOCKED_TOOLS=true` en `.env`) — de todas formas
     `PermissionManager` seguirá pidiendo confirmación en cada uso.
+
+    `knowledge` (Fase 2 de Second Brain) es opcional: con una
+    `KnowledgeServices` construida se agregan `ingerir_documento`,
+    `consultar_memoria`, `explorar_grafo` y `ver_fuentes`; sin ella el
+    registro queda idéntico al de antes. Las tools de conocimiento reciben
+    la MISMA `FileAccessPolicy` que las de archivos — indexar es leer, y
+    leer fuera de los directorios permitidos sigue prohibido.
+
+    `workspace_path`/`event_bus` son opcionales (Fase F: GitTool/TestRunnerTool)
+    — sin `workspace_path` cae al directorio actual (`Path.cwd()`, mismo
+    default que ya usaba `file_policy`); sin `event_bus`, `git.commit_created`/
+    `test.finished` simplemente no se publican (mismo patrón opcional que
+    `ToolRouter(event_bus=None)`).
     """
     policy = file_policy or FileAccessPolicy((Path.cwd(), vault._vault_path))
-    todas = _base_tools(policy) + _memory_tools(vault) + _automation_tools(vault)
+    workspace = workspace_path or Path.cwd()
+    todas = _base_tools(policy, workspace, event_bus) + _memory_tools(vault) + _automation_tools(vault)
+
+    # Second Brain (Fase 2): las tools de conocimiento solo existen si la
+    # capa está construida. `knowledge=None` deja el registro exactamente
+    # como estaba antes de esta fase — útil en tests y en cualquier camino
+    # que no necesite memoria.
+    if knowledge is not None:
+        todas = todas + build_knowledge_tools(knowledge, policy)
+
+    plugin_dir = workspace / "plugins"
+    plugin_tools = load_plugins(plugin_dir)
+    todas = tuple(todas) + tuple(plugin_tools)
+
     if include_blocked:
         return {tool.name: tool for tool in todas}
     return {tool.name: tool for tool in todas if tool.risk_level != RiskLevel.BLOCKED}

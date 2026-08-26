@@ -17,6 +17,8 @@ def _settings(**overrides) -> Settings:
         groq_api_key="",
         openrouter_api_key="",
         anthropic_api_key="",
+        openai_api_key="",
+        openai_model="gpt-4o-mini",
         nvidia_api_key="",
         nvidia_model="meta/llama-3.3-70b-instruct",
         nvidia_base_url="https://integrate.api.nvidia.com/v1",
@@ -43,6 +45,7 @@ def _settings(**overrides) -> Settings:
         log_level="INFO",
         minimize_to_tray=True,
         global_hotkey="<ctrl>+<alt>+j",
+        desktop_ipc_port=48765, start_minimized=False,
     )
     base.update(overrides)
     return Settings(**base)
@@ -53,6 +56,7 @@ def test_get_api_key_reads_the_right_field_per_provider():
     assert get_api_key(_settings(llm_provider="groq", groq_api_key="q")) == "q"
     assert get_api_key(_settings(llm_provider="openrouter", openrouter_api_key="o")) == "o"
     assert get_api_key(_settings(llm_provider="anthropic", anthropic_api_key="a")) == "a"
+    assert get_api_key(_settings(llm_provider="openai", openai_api_key="oa")) == "oa"
     assert get_api_key(_settings(llm_provider="nvidia", nvidia_api_key="n")) == "n"
 
 
@@ -84,6 +88,12 @@ def test_create_llm_provider_dispatches_anthropic():
 def test_create_llm_provider_dispatches_nvidia():
     provider = create_llm_provider(_settings(llm_provider="nvidia", nvidia_api_key="n"))
     assert isinstance(provider, OpenAICompatibleProvider)
+
+
+def test_create_llm_provider_dispatches_openai():
+    provider = create_llm_provider(_settings(llm_provider="openai", openai_api_key="oa"))
+    assert isinstance(provider, OpenAICompatibleProvider)
+    assert str(provider._client.base_url) == "https://api.openai.com/v1/"
 
 
 def test_create_llm_provider_raises_for_unknown_provider():
@@ -120,12 +130,13 @@ def test_build_all_configured_providers_includes_every_configured_one():
         groq_api_key="q",
         openrouter_api_key="o",
         anthropic_api_key="a",
+        openai_api_key="oa",
         nvidia_api_key="n",
     )
 
     providers = build_all_configured_providers(settings)
 
-    assert set(providers.keys()) == {"google", "groq", "openrouter", "anthropic", "nvidia"}
+    assert set(providers.keys()) == {"google", "groq", "openrouter", "anthropic", "openai", "nvidia"}
 
 
 def test_build_all_configured_providers_returns_empty_dict_without_any_key():
@@ -152,6 +163,16 @@ def test_build_all_configured_providers_uses_nvidia_model_setting():
 
     assert providers["nvidia"]._model == "otro/modelo"
     assert providers["nvidia"]._client.base_url is not None  # se construyó con un cliente real
+
+
+def test_build_all_configured_providers_uses_openai_model_setting():
+    settings = _settings(
+        llm_provider="google", google_api_key="g", openai_api_key="oa", openai_model="gpt-4.1-mini"
+    )
+
+    providers = build_all_configured_providers(settings)
+
+    assert providers["openai"]._model == "gpt-4.1-mini"
 
 
 def test_build_all_configured_providers_excludes_ollama_when_disabled():

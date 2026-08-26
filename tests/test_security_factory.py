@@ -13,6 +13,8 @@ def _settings(**overrides) -> Settings:
         groq_api_key="",
         openrouter_api_key="",
         anthropic_api_key="",
+        openai_api_key="",
+        openai_model="gpt-4o-mini",
         nvidia_api_key="",
         nvidia_model="meta/llama-3.3-70b-instruct",
         nvidia_base_url="https://integrate.api.nvidia.com/v1",
@@ -39,6 +41,7 @@ def _settings(**overrides) -> Settings:
         log_level="INFO",
         minimize_to_tray=True,
         global_hotkey="<ctrl>+<alt>+j",
+        desktop_ipc_port=48765, start_minimized=False,
     )
     base.update(overrides)
     return Settings(**base)
@@ -49,3 +52,15 @@ def test_build_permission_manager_returns_configured_instance():
 
     assert isinstance(manager, PermissionManager)
     assert manager._confirm_medium_risk is False
+
+
+def test_build_permission_manager_wires_the_confirmation_timeout():
+    manager = build_permission_manager(_settings(confirmation_timeout_seconds=45.0))
+
+    assert manager._confirmation_timeout_seconds == 45.0
+
+
+def test_build_permission_manager_defaults_confirmation_timeout_to_settings_default():
+    manager = build_permission_manager(_settings())
+
+    assert manager._confirmation_timeout_seconds == 120.0

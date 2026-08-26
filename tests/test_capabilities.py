@@ -25,6 +25,10 @@ def test_anthropic_is_marked_as_paid():
     assert CAPABILITY_REGISTRY["anthropic"].cost_status == "paid"
 
 
+def test_openai_is_marked_as_paid():
+    assert CAPABILITY_REGISTRY["openai"].cost_status == "paid"
+
+
 def test_nvidia_cost_status_is_unknown_not_free():
     # Acceso gratis sin tarjeta confirmado, pero límites exactos no
     # publicados oficialmente — se trata como "unknown", no como "free".

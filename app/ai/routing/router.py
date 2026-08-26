@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import random
 import time
 from typing import Any
 
@@ -13,7 +15,9 @@ from app.interfaces.llm_provider import LLMProvider, LLMResponse, Message
 log = get_logger("model_router")
 
 MAX_PROVIDER_ATTEMPTS = 4
-MAX_RETRIES_PER_PROVIDER = 1
+MAX_RETRIES_PER_PROVIDER = 2
+_BASE_BACKOFF_S = 0.5
+_MAX_BACKOFF_S = 16.0
 
 
 class ModelRouter(LLMProvider):
@@ -92,6 +96,16 @@ class ModelRouter(LLMProvider):
         tools_efectivas = tools if (capability is None or capability.tool_calling) else None
 
         for reintento in range(MAX_RETRIES_PER_PROVIDER + 1):
+            if reintento > 0:
+                backoff = min(_BASE_BACKOFF_S * (2 ** (reintento - 1)), _MAX_BACKOFF_S)
+                jitter = random.uniform(0, backoff * 0.5)
+                wait = backoff + jitter
+                log.info(
+                    "[AI] task=%s provider=%s backoff=%.1fs (retry %d/%d)",
+                    task_type.value, provider_id, wait, reintento, MAX_RETRIES_PER_PROVIDER,
+                )
+                await asyncio.sleep(wait)
+
             inicio = time.monotonic()
             try:
                 respuesta = await provider.generate(messages, tools_efectivas)

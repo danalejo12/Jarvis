@@ -5,25 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    timestamp TEXT NOT NULL,
-    action TEXT NOT NULL,
-    tool_name TEXT,
-    risk_level INTEGER NOT NULL,
-    parameters TEXT,
-    result TEXT,
-    authorized INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS conversations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    timestamp TEXT NOT NULL,
-    role TEXT NOT NULL,
-    content TEXT NOT NULL
-);
-"""
+from app.database.migrations import LATEST_VERSION, apply_migrations, current_version
 
 
 @contextmanager
@@ -37,8 +19,26 @@ def connect(database_path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def init_db(database_path: Path) -> None:
-    """Crea el esquema si no existe. Idempotente."""
+    """Crea/actualiza el esquema. Idempotente.
+
+    Second Brain (Fase 1): el esquema pasó de un `CREATE TABLE IF NOT EXISTS`
+    suelto a migraciones versionadas (`app/database/migrations.py`). El
+    comportamiento observable no cambia para una base existente — la
+    migración 1 es exactamente el esquema anterior, con `IF NOT EXISTS`, así
+    que adoptar una base vieja no toca ni una fila; solo se agrega la tabla
+    `schema_version` y las tablas del grafo de conocimiento.
+    """
     database_path.parent.mkdir(parents=True, exist_ok=True)
     with connect(database_path) as conn:
-        conn.executescript(_SCHEMA)
-        conn.commit()
+        apply_migrations(conn)
+
+
+def schema_version(database_path: Path) -> int:
+    """Versión de esquema de una base existente — útil para diagnóstico
+    (`--providers` y el panel de estado) y para los tests de migración."""
+    with connect(database_path) as conn:
+        return current_version(conn)
+
+
+def latest_schema_version() -> int:
+    return LATEST_VERSION

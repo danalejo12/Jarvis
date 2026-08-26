@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
+from app.core.logging_setup import get_logger
 from app.interfaces.tool import RiskLevel, Tool
 from app.security.audit import AuditLogger
 from app.security.confirmation import ConsoleConfirmationProvider
+
+log = get_logger("permissions")
 
 _RISK_LABELS = {
     RiskLevel.MEDIUM: "riesgo medio",
     RiskLevel.HIGH: "riesgo ALTO",
     RiskLevel.BLOCKED: "riesgo BLOQUEADO — control total del sistema",
 }
+
+DEFAULT_CONFIRMATION_TIMEOUT_SECONDS = 120.0
 
 
 class PermissionManager:
@@ -34,10 +40,13 @@ class PermissionManager:
         confirmation: ConsoleConfirmationProvider,
         audit: AuditLogger,
         confirm_medium_risk: bool = True,
+        *,
+        confirmation_timeout_seconds: float = DEFAULT_CONFIRMATION_TIMEOUT_SECONDS,
     ) -> None:
         self._confirmation = confirmation
         self._audit = audit
         self._confirm_medium_risk = confirm_medium_risk
+        self._confirmation_timeout_seconds = confirmation_timeout_seconds
 
     async def authorize(self, tool: Tool, parameters: dict[str, Any] | None = None) -> bool:
         parameters = parameters or {}
@@ -58,7 +67,7 @@ class PermissionManager:
         # el mismo camino que antes, sin ningún cambio.
         confirm_tool = getattr(self._confirmation, "confirm_tool", None)
         if confirm_tool is not None:
-            return await confirm_tool(
+            espera = confirm_tool(
                 tool_name=tool.name,
                 description=tool.description,
                 risk_level=risk_level,
@@ -66,11 +75,27 @@ class PermissionManager:
                 details=detalles,
                 parameters=parameters,
             )
+        else:
+            espera = self._confirmation.confirm(
+                f"JARVIS quiere usar '{tool.name}' ({etiqueta}): {tool.description}\n\n"
+                f"Objetivo de la operacion:\n{detalles}"
+            )
 
-        return await self._confirmation.confirm(
-            f"JARVIS quiere usar '{tool.name}' ({etiqueta}): {tool.description}\n\n"
-            f"Objetivo de la operacion:\n{detalles}"
-        )
+        # Sin timeout acá, una confirmación sin responder (el usuario nunca
+        # clickea Sí/No, o cierra la GUI) colgaba para siempre el turno
+        # entero de `core.think()` — nada la cortaba (`send_message` no
+        # tiene su propio timeout). Política real: sin respuesta a tiempo =
+        # denegar (nunca ejecutar a ciegas una tool de riesgo real). El
+        # proveedor de confirmación (`GuiConfirmationProvider`/consola) ya
+        # limpia su propio estado pendiente cuando `wait_for` lo cancela.
+        try:
+            return await asyncio.wait_for(espera, timeout=self._confirmation_timeout_seconds)
+        except TimeoutError:
+            log.warning(
+                "Confirmación para '%s' sin respuesta en %.0fs — se deniega por política de timeout.",
+                tool.name, self._confirmation_timeout_seconds,
+            )
+            return False
 
     def log(
         self, *, tool_name: str, risk_level: RiskLevel, parameters: dict[str, Any], authorized: bool, result: str

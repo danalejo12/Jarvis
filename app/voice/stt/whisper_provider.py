@@ -5,8 +5,11 @@ import asyncio
 import numpy as np
 from faster_whisper import WhisperModel
 
+from app.core.logging_setup import get_logger
 from app.interfaces.stt_provider import SpeechToTextProvider
 from app.voice.push_to_talk import PushToTalkRecorder
+
+log = get_logger("jarvis.voice.stt")
 
 
 class WhisperSTTProvider(SpeechToTextProvider):
@@ -39,5 +42,9 @@ class WhisperSTTProvider(SpeechToTextProvider):
         return await asyncio.to_thread(self._transcribe_sync, audio)
 
     def _transcribe_sync(self, audio: np.ndarray) -> str:
+        duration_s = audio.size / 16000
+        log.info("STT: recibidos %d samples (%.2fs) para transcribir", audio.size, duration_s)
         segments, _info = self._model.transcribe(audio, language=self._language)
-        return "".join(segment.text for segment in segments).strip()
+        text = "".join(segment.text for segment in segments).strip()
+        log.info("STT: Whisper devolvió texto=%r", text)
+        return text

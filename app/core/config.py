@@ -30,6 +30,8 @@ class Settings:
     groq_api_key: str = field(repr=False)
     openrouter_api_key: str = field(repr=False)
     anthropic_api_key: str = field(repr=False)
+    openai_api_key: str = field(repr=False)
+    openai_model: str
     nvidia_api_key: str = field(repr=False)
     nvidia_model: str
     nvidia_base_url: str
@@ -68,6 +70,36 @@ class Settings:
     # tener dos lugares que puedan desincronizarse.
     minimize_to_tray: bool
     global_hotkey: str
+    # Fase E (Desktop Access): puerto loopback para el mecanismo de
+    # instancia única (app/core/single_instance.py) — configurable por si
+    # 48765 choca con otra cosa en la máquina del usuario, no porque haga
+    # falta variarlo normalmente.
+    desktop_ipc_port: int
+    start_minimized: bool
+    # Sprint de Reliability: cuánto espera PermissionManager.authorize() una
+    # respuesta real de confirmación (consola/GUI) antes de tratarla como
+    # denegada — sin esto, una tool MEDIUM/HIGH sin responder colgaba la
+    # sesión entera para siempre (nunca lo intentaba, nunca fallaba).
+    confirmation_timeout_seconds: float = 120.0
+
+    headroom_enabled: bool = True
+
+    telegram_bot_token: str = ""
+    telegram_allowed_users: tuple[int, ...] = ()
+
+    # Second Brain (Fase 1). Ambos con default para no romper a nadie que ya
+    # construya `Settings` a mano (ej. tests/test_main_launcher.py).
+    #
+    # `memory_semantic_enabled`: activa embeddings locales para la búsqueda
+    # en memoria. Apagado por defecto a propósito — cargar el modelo cuesta
+    # cientos de MB y varios segundos de arranque, y la búsqueda por palabra
+    # clave sigue funcionando sin él.
+    #
+    # `active_project`: proyecto cuyo contexto se inyecta al system prompt
+    # (`ProjectMemory.context_prompt`). Vacío = ningún bloque de proyecto,
+    # que es exactamente el comportamiento anterior a esta fase.
+    memory_semantic_enabled: bool = False
+    active_project: str = ""
 
 
 def _resolve_path(raw: str) -> Path:
@@ -93,8 +125,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
     load_dotenv(dotenv_path=env_file or PROJECT_ROOT / ".env")
 
     llm_provider = os.getenv("LLM_PROVIDER", "google").strip().lower()
-    if llm_provider not in {"google", "groq", "openrouter", "anthropic", "nvidia", "ollama"}:
-        raise ValueError("LLM_PROVIDER invalido. Usa google, groq, openrouter, anthropic, nvidia u ollama.")
+    if llm_provider not in {"google", "groq", "openrouter", "anthropic", "openai", "nvidia", "ollama"}:
+        raise ValueError("LLM_PROVIDER invalido. Usa google, groq, openrouter, anthropic, openai, nvidia u ollama.")
     ai_cost_mode = os.getenv("AI_COST_MODE", "free_only").strip().lower()
     if ai_cost_mode not in {"free_only", "any"}:
         raise ValueError("AI_COST_MODE invalido. Usa free_only o any.")
@@ -123,6 +155,13 @@ def load_settings(env_file: Path | None = None) -> Settings:
         groq_api_key=os.getenv("GROQ_API_KEY", ""),
         openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", ""),
+        openai_api_key=os.getenv("OPENAI_API_KEY", ""),
+        # gpt-4o-mini: soporta tool calling + vision + JSON mode nativos
+        # (documentación oficial de OpenAI), y es el modelo de menor costo
+        # de la familia con esas tres capacidades — razonable como default
+        # dado que JARVIS necesita tool_calling (Fase 9) y vision (Fase 11).
+        # Configurable sin tocar código vía OPENAI_MODEL.
+        openai_model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
         nvidia_api_key=os.getenv("NVIDIA_API_KEY", ""),
         nvidia_model=os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct"),
         nvidia_base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
@@ -151,4 +190,14 @@ def load_settings(env_file: Path | None = None) -> Settings:
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         minimize_to_tray=_parse_bool("MINIMIZE_TO_TRAY", True),
         global_hotkey=os.getenv("GLOBAL_HOTKEY", "<ctrl>+<alt>+j"),
+        desktop_ipc_port=int(os.getenv("DESKTOP_IPC_PORT", "48765")),
+        start_minimized=_parse_bool("START_MINIMIZED", False),
+        confirmation_timeout_seconds=float(os.getenv("CONFIRMATION_TIMEOUT_SECONDS", "120")),
+        headroom_enabled=_parse_bool("HEADROOM_ENABLED", True),
+        telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
+        telegram_allowed_users=tuple(
+            int(uid.strip()) for uid in os.getenv("TELEGRAM_ALLOWED_USERS", "").split(",") if uid.strip()
+        ),
+        memory_semantic_enabled=_parse_bool("MEMORY_SEMANTIC_ENABLED", False),
+        active_project=os.getenv("ACTIVE_PROJECT", "").strip(),
     )
