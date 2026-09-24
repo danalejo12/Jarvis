@@ -12,7 +12,10 @@ class Event:
 
 class EventBus:
     """Bus síncrono, thread-safe e independiente de cualquier toolkit GUI."""
-    def __init__(self) -> None: self._subscribers: dict[str, list[Callable[[Event], None]]] = {}; self._lock = RLock()
+    def __init__(self) -> None:
+        self._subscribers: dict[str, list[Callable[[Event], None]]] = {}
+        self._lock = RLock()
+
     def subscribe(self, event_type: str, callback: Callable[[Event], None]) -> None:
         with self._lock: self._subscribers.setdefault(event_type, []).append(callback)
     def unsubscribe(self, event_type: str, callback: Callable[[Event], None]) -> None:

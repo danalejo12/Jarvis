@@ -51,9 +51,13 @@ class JarvisStatus:
 
 
 class StateMachine:
-    def __init__(self) -> None: self._status = JarvisStatus()
+    def __init__(self) -> None:
+        self._status = JarvisStatus()
+
     @property
-    def status(self) -> JarvisStatus: return self._status
+    def status(self) -> JarvisStatus:
+        return self._status
+
     def transition(self, target: JarvisState, **metadata: Any) -> JarvisStatus:
         # ERROR es la única transición siempre permitida sin importar el
         # estado actual: un error real puede ocurrir en cualquier punto, y
