@@ -1553,11 +1553,13 @@ class _Api:
     def get_agents(self) -> list[dict]:
         return self._window.get_agents()
 
-    def enable_autostart(self) -> None:
-        self._window.enable_autostart()
+    # Devuelven el resultado real de StartupService: antes se descartaba y
+    # el panel nunca se enteraba de que activar/desactivar había fallado.
+    def enable_autostart(self) -> dict[str, Any]:
+        return self._window.enable_autostart()
 
-    def disable_autostart(self) -> None:
-        self._window.disable_autostart()
+    def disable_autostart(self) -> dict[str, Any]:
+        return self._window.disable_autostart()
 
     def is_autostart_enabled(self) -> bool:
         return self._window.is_autostart_enabled()

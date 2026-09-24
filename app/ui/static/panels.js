@@ -669,12 +669,12 @@
 
   el.autostartToggle?.addEventListener("click", async () => {
     const isOn = el.autostartToggle.dataset.on === "true";
-    if (isOn) {
-      await call("disable_autostart");
-    } else {
-      await call("enable_autostart");
+    const result = await call(isOn ? "disable_autostart" : "enable_autostart");
+    await refreshAutostartToggle();
+    if (result && result.success === false) {
+      el.autostartToggle.textContent = "ERROR";
+      el.autostartToggle.title = result.message || "No se pudo cambiar el inicio automático.";
     }
-    refreshAutostartToggle();
   });
 
   el.visionQuickBtn?.addEventListener("click", () => {
