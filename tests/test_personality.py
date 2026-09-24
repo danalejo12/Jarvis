@@ -20,6 +20,7 @@ from app.personality.engine import PersonalityEngine
 from app.personality.personas import (
     Persona,
     ALL_PERSONAS,
+    PERSONA_JARVIS,
     default_persona,
     get_persona,
 )
@@ -165,7 +166,7 @@ class TestPersonalityEngine:
         engine = PersonalityEngine(tmp_vault)
         engine.set_dial("humor", 0.9)
         engine.reset_dials()
-        assert engine.get_dial_value("humor") == 0.4  # default for jarvis
+        assert engine.get_dial_value("humor") == PERSONA_JARVIS.default_dials["humor"]
 
     def test_personality_prompt(self, tmp_vault):
         engine = PersonalityEngine(tmp_vault)
@@ -235,3 +236,12 @@ class TestPersonalityCommands:
     def test_command_non_personality(self, engine):
         result = engine.handle_command("abri el browser")
         assert result is None
+
+
+def test_default_persona_is_friendly_respectful_and_knows_it_has_a_voice():
+    # Bug real: JARVIS respondía "no tengo la capacidad de hablar por voz".
+    instrucciones = default_persona().instructions
+
+    assert "Amigable" in instrucciones and "Respetuoso" in instrucciones
+    assert "Tienes voz" in instrucciones
+    assert "Nunca digas que solo puedes comunicarte por texto" in instrucciones
