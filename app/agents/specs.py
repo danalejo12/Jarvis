@@ -71,7 +71,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
             "cuidado: confirmás rutas antes de sobrescribir algo importante "
             "y describís exactamente qué archivos tocaste."
         ),
-        tool_names=frozenset({"leer_archivo", "escribir_archivo", "listar_carpeta"}),
+        tool_names=frozenset({"leer_archivo", "escribir_archivo", "listar_carpeta", "buscar_carpeta"}),
     ),
     "system": AgentSpec(
         id="system",

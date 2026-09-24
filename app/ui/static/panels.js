@@ -672,6 +672,7 @@
       if (panel === "files") refreshFiles(currentFilesPath);
       if (panel === "status") { refreshProviders(); refreshSystemStatus(); }
       if (panel === "config") refreshAutostartToggle();
+      if (panel === "opencode") refreshOpenCode();
     },
     show(panel) {
       window.jarvisShowPanel(panel);
@@ -697,4 +698,158 @@
       if (activeView === "home") refreshHome();
     },
   };
+
+  // --- OpenCode Autonomous Worker -------------------------------------------
+
+  function ocSessionCard(session, showCancel) {
+    const card = document.createElement("div");
+    card.className = "oc-session-card";
+    const sessionId = session.session_id;
+
+    const header = document.createElement("div");
+    header.className = "oc-session-header";
+
+    const idSpan = document.createElement("span");
+    idSpan.className = "oc-session-id";
+    idSpan.textContent = session.session_id;
+
+    const statusSpan = document.createElement("span");
+    statusSpan.className = `oc-session-status ${session.status}`;
+    const statusLabels = {
+      created: "CREADO", running: "EJECUTANDO", completed: "COMPLETADO",
+      failed: "FALLIDO", cancelled: "CANCELADO",
+    };
+    statusSpan.textContent = statusLabels[session.status] || session.status;
+
+    header.appendChild(idSpan);
+    header.appendChild(statusSpan);
+    card.appendChild(header);
+
+    const taskDiv = document.createElement("div");
+    taskDiv.className = "oc-session-task";
+    taskDiv.textContent = session.task;
+    card.appendChild(taskDiv);
+
+    const pathDiv = document.createElement("div");
+    pathDiv.className = "oc-session-path";
+    pathDiv.textContent = session.project_path;
+    card.appendChild(pathDiv);
+
+    const actions = document.createElement("div");
+    actions.className = "oc-session-actions";
+
+    const logBox = document.createElement("pre");
+    logBox.className = "oc-session-log";
+    logBox.hidden = true;
+
+    const logBtn = document.createElement("button");
+    logBtn.textContent = "Ver log";
+    logBtn.addEventListener("click", async () => {
+      const abriendo = logBox.hidden;
+      if (abriendo && !logBox.dataset.loaded) {
+        logBtn.disabled = true;
+        logBtn.textContent = "Cargando...";
+        const contenido = await call("oc_get_log", sessionId, 200);
+        logBox.textContent = contenido || "(sin contenido)";
+        logBox.dataset.loaded = "1";
+        logBtn.disabled = false;
+      }
+      logBox.hidden = !abriendo;
+      logBtn.textContent = logBox.hidden ? "Ver log" : "Ocultar log";
+    });
+    actions.appendChild(logBtn);
+
+    if (showCancel && session.status === "running") {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.className = "oc-cancel-btn";
+      cancelBtn.textContent = "Detener";
+      cancelBtn.addEventListener("click", async () => {
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = "Deteniendo...";
+        await call("oc_cancel_session", sessionId);
+        refreshOpenCode();
+      });
+      actions.appendChild(cancelBtn);
+    }
+
+    card.appendChild(actions);
+    card.appendChild(logBox);
+
+    return card;
+  }
+
+  async function refreshOpenCode() {
+    const activeEl = document.getElementById("ocActiveSessions");
+    const recentEl = document.getElementById("ocRecentSessions");
+    if (!activeEl && !recentEl) return;
+
+    let sessions = [];
+    try {
+      sessions = (await call("oc_get_sessions")) || [];
+    } catch (_) {}
+
+    if (activeEl) {
+      activeEl.innerHTML = "";
+      const running = sessions.filter(s => s.status === "running" || s.status === "created");
+      if (running.length === 0) {
+        activeEl.appendChild(emptyRow("No hay sesiones activas."));
+      } else {
+        for (const s of running) activeEl.appendChild(ocSessionCard(s, true));
+      }
+    }
+
+    if (recentEl) {
+      recentEl.innerHTML = "";
+      const recent = sessions.filter(s => s.status !== "running" && s.status !== "created").slice(0, 10);
+      if (recent.length === 0) {
+        recentEl.appendChild(emptyRow("Sin sesiones anteriores."));
+      } else {
+        for (const s of recent) recentEl.appendChild(ocSessionCard(s, false));
+      }
+    }
+  }
+
+  // Botón Examinar
+  document.getElementById("ocBrowseBtn")?.addEventListener("click", async () => {
+    const folder = await call("oc_browse_folder");
+    if (folder) {
+      document.getElementById("ocProjectPath").value = folder;
+    }
+  });
+
+  // Botón Iniciar
+  document.getElementById("ocStartBtn")?.addEventListener("click", async () => {
+    const pathInput = document.getElementById("ocProjectPath");
+    const taskInput = document.getElementById("ocTaskInput");
+    const startBtn = document.getElementById("ocStartBtn");
+
+    const projectPath = pathInput?.value?.trim();
+    const task = taskInput?.value?.trim();
+
+    if (!projectPath || !task) {
+      window.jarvisShowToast && window.jarvisShowToast("Completá la ruta del proyecto y la tarea.", "warn");
+      return;
+    }
+
+    startBtn.disabled = true;
+    startBtn.textContent = "Iniciando...";
+
+    try {
+      const result = await call("oc_start_session", projectPath, task);
+      if (result && result.success) {
+        window.jarvisShowToast && window.jarvisShowToast(`Sesión ${result.session_id} iniciada.`, "ok");
+        taskInput.value = "";
+        refreshOpenCode();
+      } else {
+        const err = result?.error || "Error desconocido";
+        window.jarvisShowToast && window.jarvisShowToast(`Error: ${err}`, "danger");
+      }
+    } catch (e) {
+      window.jarvisShowToast && window.jarvisShowToast(`Error: ${e}`, "danger");
+    }
+
+    startBtn.disabled = false;
+    startBtn.textContent = "▶ Iniciar trabajo autónomo";
+  });
+
 })();

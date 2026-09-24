@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -316,3 +318,80 @@ class ListDirectoryTool(Tool):
     @staticmethod
     def _list_entries(ruta: Path) -> list[str]:
         return sorted(p.name + ("/" if p.is_dir() else "") for p in ruta.iterdir())
+
+
+class FindFolderTool(Tool):
+    name = "buscar_carpeta"
+    description = (
+        "Busca una carpeta por nombre (coincidencia parcial, sin distinguir "
+        "mayúsculas) dentro de las carpetas permitidas y devuelve las rutas "
+        "exactas donde aparece. Usala cuando el usuario nombra una carpeta "
+        "sin darte su ruta completa."
+    )
+    risk_level = RiskLevel.SAFE
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "nombre": {"type": "string", "description": "Nombre o parte del nombre de la carpeta a buscar."},
+        },
+        "required": ["nombre"],
+    }
+
+    # Cotas de seguridad: sin esto, un `FULL_DISK_ACCESS=true` con un disco
+    # grande (o una unidad de red lenta) podría dejar la búsqueda corriendo
+    # minutos enteros en vez de devolver algo útil en segundos.
+    _MAX_RESULTS = 20
+    _MAX_SECONDS = 15.0
+
+    def __init__(self, policy: FileAccessPolicy | None = None) -> None:
+        self._policy = policy or _default_policy()
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        nombre = str(kwargs.get("nombre", "")).strip()
+        if not nombre:
+            return ToolResult(success=False, error="Debes indicar un nombre de carpeta a buscar.")
+        encontradas = await asyncio.to_thread(self._buscar, nombre.lower())
+        if not encontradas:
+            return ToolResult(success=True, output=f"No se encontró ninguna carpeta que coincida con '{nombre}'.")
+        return ToolResult(success=True, output="\n".join(str(p) for p in encontradas))
+
+    def _buscar(self, nombre_lower: str) -> list[Path]:
+        encontradas: list[Path] = []
+        limite = time.monotonic() + self._MAX_SECONDS
+        for raiz in self._orden_de_busqueda():
+            if not raiz.is_dir():
+                continue
+            for dirpath, dirnames, _ in os.walk(raiz, topdown=True):
+                # Poda: nunca bajar a una rama sensible (System32, AppData,
+                # .ssh, Program Files) — mismo criterio que
+                # `FileAccessPolicy.resolve()`, así la búsqueda nunca ofrece
+                # una ruta que después el resto de las tools rechazaría.
+                dirnames[:] = [d for d in dirnames if not FileAccessPolicy.is_sensitive_dirname(d)]
+                for d in dirnames:
+                    if nombre_lower in d.lower():
+                        encontradas.append(Path(dirpath) / d)
+                        if len(encontradas) >= self._MAX_RESULTS:
+                            return encontradas
+                if time.monotonic() >= limite:
+                    return encontradas
+        return encontradas
+
+    def _orden_de_busqueda(self) -> list[Path]:
+        """La carpeta personal del usuario primero: en `full_disk()` las
+        raíces permitidas son unidades enteras, y casi cualquier carpeta que
+        alguien nombre sin darte la ruta vive bajo su perfil, no bajo
+        Windows/Archivos de programa — buscar ahí primero evita recorrer el
+        disco entero antes de encontrar algo obvio."""
+        raices = list(self._policy.allowed_roots)
+        home = Path.home()
+        orden = [home] if home.is_dir() and any(_is_relative_to(home, r) for r in raices) else []
+        orden += [r for r in raices if r not in orden]
+        return orden
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False

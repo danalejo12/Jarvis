@@ -35,3 +35,23 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+
+# Logs de runtime y artefactos locales que NO se versionan
+*.log
+_snapshot_audit.tar.gz
+
+# Scripts sueltos y sandboxes de corridas autónomas (Fase 13): artefactos
+# de trabajo de opencode, no parte de JARVIS. `run_telegram.py` y
+# `autonomous_worker.py` sí se versionan (documentados en el README).
+/create_dir.py
+/execute_and_read.py
+/execute_task.py
+/generate_app.py
+/generate_tests.py
+/init_sandbox.py
+/start_jarvis.py
+/run_*.py
+!/run_telegram.py
+/autonomous_sandbox/
+/level3_sandbox/
+/sandbox_test/

@@ -727,6 +727,52 @@ def test_trigger_hotkey_routes_through_controller_toggle_window(tmp_path):
     assert fake.shown is True  # oculto -> el hotkey lo activa
 
 
+def test_toggle_window_enables_continuous_listening_when_voice_is_ready(tmp_path):
+    stt = _FakeSTTWithTranscripts({})
+    listener = _FakeContinuousListener([])
+    window, _ = _attached_window_with_core(
+        _core(tmp_path), stt=stt, continuous_listener=listener, wake_word="jarvis"
+    )
+    fake = _FakeWebviewWindow()
+    window._window = fake
+    window._window_visible = False
+
+    window._toggle_window()
+
+    assert fake.shown is True
+    assert window._listening_enabled is True
+    assert any('"listeningMode"' in c and c.endswith("true)") for c in fake.calls)
+
+
+def test_toggle_window_does_not_touch_listening_without_voice(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path))
+    fake = _FakeWebviewWindow()
+    window._window = fake
+    window._window_visible = False
+
+    window._toggle_window()
+
+    assert fake.shown is True
+    assert window._listening_enabled is False
+
+
+def test_toggle_window_hiding_does_not_change_listening_state(tmp_path):
+    stt = _FakeSTTWithTranscripts({})
+    listener = _FakeContinuousListener([])
+    window, _ = _attached_window_with_core(
+        _core(tmp_path), stt=stt, continuous_listener=listener, wake_word="jarvis"
+    )
+    fake = _FakeWebviewWindow()
+    window._window = fake
+    window._window_visible = True
+    window._listening_enabled = True
+
+    window._toggle_window()
+
+    assert fake.hidden is True
+    assert window._listening_enabled is True
+
+
 def test_on_new_chat_pushes_clear_chat_event(tmp_path):
     window, fake_window = _attached_window_with_core(_core(tmp_path))
 
@@ -1900,3 +1946,138 @@ def test_list_workspace_files_reports_parent_for_upward_navigation(tmp_path):
     sub_result = window.list_workspace_files(str(tmp_path / "sub"))
 
     assert sub_result["parent"] == root_result["path"]
+
+
+# --- OpenCode Autonomous Worker (Fase 13) -----------------------------------
+
+
+class _FakeOpenCodeManager:
+    """Doble de `OpenCodeManager` para las tools GUI de `JarvisWindow` — solo
+    necesita responder a los métodos que `oc_*` llama, sin tocar un
+    subprocess real."""
+
+    def __init__(self) -> None:
+        self.created: list[tuple[str, str]] = []
+        self.start_calls: list[tuple[str, Any]] = []
+        self.cancel_calls: list[str] = []
+        self._sessions: dict[str, Any] = {}
+
+    def create_session(self, project_path: str, task: str, tags=None):
+        from app.opencode.manager import OpenCodeSession
+
+        self.created.append((project_path, task))
+        session = OpenCodeSession(session_id="oc_win0001", project_path=project_path, task=task)
+        self._sessions[session.session_id] = session
+        return session
+
+    def start_session(self, session_id: str, loop) -> bool:
+        self.start_calls.append((session_id, loop))
+        return True
+
+    def list_sessions(self):
+        return list(self._sessions.values())
+
+    def cancel_session(self, session_id: str) -> bool:
+        self.cancel_calls.append(session_id)
+        return True
+
+    def get_session_log(self, session_id: str, tail: int = 50) -> str:
+        return "log de prueba"
+
+
+def test_oc_start_session_without_manager_reports_unavailable(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path))
+
+    result = window.oc_start_session(str(tmp_path), "una tarea")
+
+    assert result["success"] is False
+
+
+async def test_oc_start_session_without_loop_reports_still_starting(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path), opencode_manager=_FakeOpenCodeManager())
+    window._loop = None
+
+    result = window.oc_start_session(str(tmp_path), "una tarea")
+
+    assert result["success"] is False
+
+
+async def test_oc_start_session_uses_the_shared_manager_and_window_loop(tmp_path):
+    manager = _FakeOpenCodeManager()
+    window, _ = _attached_window(_core(tmp_path), stt=None, tts=None, opencode_manager=manager)
+
+    result = window.oc_start_session(str(tmp_path), "implementar X")
+
+    assert result["success"] is True
+    assert result["session_id"] == "oc_win0001"
+    assert manager.created == [(str(tmp_path), "implementar X")]
+    session_id, loop = manager.start_calls[0]
+    assert session_id == "oc_win0001"
+    assert loop is window._loop
+
+
+def test_oc_get_sessions_without_manager_returns_empty_list(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path))
+
+    assert window.oc_get_sessions() == []
+
+
+def test_oc_get_sessions_delegates_to_the_shared_manager(tmp_path):
+    manager = _FakeOpenCodeManager()
+    manager.create_session(str(tmp_path), "tarea")
+    window, _ = _attached_window_with_core(_core(tmp_path), opencode_manager=manager)
+
+    sessions = window.oc_get_sessions()
+
+    assert len(sessions) == 1
+    assert sessions[0]["session_id"] == "oc_win0001"
+
+
+def test_oc_cancel_session_without_manager_returns_false(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path))
+
+    assert window.oc_cancel_session("oc_win0001") is False
+
+
+def test_oc_cancel_session_delegates_to_the_shared_manager(tmp_path):
+    manager = _FakeOpenCodeManager()
+    window, _ = _attached_window_with_core(_core(tmp_path), opencode_manager=manager)
+
+    assert window.oc_cancel_session("oc_win0001") is True
+    assert manager.cancel_calls == ["oc_win0001"]
+
+
+def test_oc_get_log_without_manager_returns_empty_string(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path))
+
+    assert window.oc_get_log("oc_win0001") == ""
+
+
+def test_on_opencode_status_ignores_non_terminal_states(tmp_path):
+    window, fake_window = _attached_window_with_core(_core(tmp_path))
+
+    window._on_opencode_status(
+        Event("opencode.session_status", {"session_id": "oc_win0001", "status": "running", "task": "x"})
+    )
+
+    assert not any('"automation"' in c for c in _dispatched_events(fake_window))
+
+
+async def test_on_opencode_status_announces_completion_in_chat(tmp_path):
+    window, fake_window = _attached_window(_core(tmp_path), stt=None, tts=None)
+
+    window._on_opencode_status(
+        Event(
+            "opencode.session_status",
+            {
+                "session_id": "oc_win0001",
+                "status": "completed",
+                "task": "implementar X",
+                "result_summary": "listo, todo funcionando",
+            },
+        )
+    )
+    await asyncio.sleep(0)  # deja correr la task de `speak_only` agendada
+
+    calls = _dispatched_events(fake_window)
+    assert any('"automation"' in c and "oc_win0001" in c and "listo, todo funcionando" in c for c in calls)

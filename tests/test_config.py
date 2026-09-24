@@ -36,6 +36,7 @@ _ENV_VARS = [
     "LOG_LEVEL",
     "MINIMIZE_TO_TRAY",
     "GLOBAL_HOTKEY",
+    "FULL_DISK_ACCESS",
 ]
 
 
@@ -67,6 +68,7 @@ def test_defaults_when_no_env(tmp_path, monkeypatch):
     assert settings.ai_cost_mode == "free_only"
     assert settings.minimize_to_tray is True
     assert settings.global_hotkey == "<ctrl>+<alt>+j"
+    assert settings.full_disk_access is False
 
 
 def test_env_file_overrides_defaults(tmp_path, monkeypatch):
@@ -80,7 +82,8 @@ def test_env_file_overrides_defaults(tmp_path, monkeypatch):
         "TTS_PROVIDER=local\nTTS_VOICE=es-ES-AlvaroNeural\n"
         "JARVIS_TIMEZONE=America/Bogota\nAUTOMATION_RUN_ON_FIRST_CHECK=true\n"
         "OLLAMA_ENABLED=true\nOLLAMA_MODEL=llama3.2\nOLLAMA_BASE_URL=http://localhost:9999/v1\n"
-        "AI_COST_MODE=any\nMINIMIZE_TO_TRAY=false\nGLOBAL_HOTKEY=<ctrl>+<shift>+j\n",
+        "AI_COST_MODE=any\nMINIMIZE_TO_TRAY=false\nGLOBAL_HOTKEY=<ctrl>+<shift>+j\n"
+        "FULL_DISK_ACCESS=true\n",
         encoding="utf-8",
     )
 
@@ -103,6 +106,7 @@ def test_env_file_overrides_defaults(tmp_path, monkeypatch):
     assert settings.ai_cost_mode == "any"
     assert settings.minimize_to_tray is False
     assert settings.global_hotkey == "<ctrl>+<shift>+j"
+    assert settings.full_disk_access is True
 
 
 def test_llm_provider_ollama_is_accepted(tmp_path, monkeypatch):

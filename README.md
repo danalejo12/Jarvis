@@ -203,13 +203,25 @@ minimizarla o enfocarla es bajo):
   fuerte.
 
 Las tools de archivos (`leer_archivo`, `escribir_archivo`,
-`listar_carpeta`) están limitadas a una allow-list de carpetas (el
-workspace del proyecto, el vault, y lo que agregues en `DOCUMENTS_ALLOWED`
-en `.env`) y bloquean rutas sensibles aunque estén dentro de una carpeta
-permitida (`.ssh`, `System32`, `.env`, credenciales). `leer_archivo` además
-escanea el contenido antes de devolvérselo al LLM y lo bloquea si detecta
-algo que parezca una clave privada, API key o token — para no filtrar un
-secreto a un proveedor de IA remoto.
+`listar_carpeta`, `buscar_carpeta`) están limitadas por defecto a una
+allow-list de carpetas
+(el workspace del proyecto, el vault, y lo que agregues en
+`DOCUMENTS_ALLOWED` en `.env`) y bloquean rutas sensibles aunque estén
+dentro de una carpeta permitida (`.ssh`, `System32`, `Program Files`,
+`AppData`, `.env`, credenciales). `leer_archivo` además escanea el
+contenido antes de devolvérselo al LLM y lo bloquea si detecta algo que
+parezca una clave privada, API key o token — para no filtrar un secreto a
+un proveedor de IA remoto.
+
+Con `FULL_DISK_ACCESS=true` en `.env`, esa allow-list deja de limitarse al
+workspace/vault/`DOCUMENTS_ALLOWED`: cada unidad local pasa a ser una raíz
+permitida (el explorador de archivos de la GUI también lo respeta). `buscar_carpeta`
+es la tool que aprovecha esto — le das un nombre (o parte de uno) y
+recorre las carpetas permitidas para devolverte la ruta exacta, buscando
+primero en tu carpeta de usuario antes que en el resto del disco. Las
+rutas sensibles de arriba siguen bloqueadas siempre, incluso en este modo
+— pero el resto del disco queda expuesto a lo que le pidas a JARVIS por
+chat o voz, así que es un `false` por defecto a propósito.
 
 Cada intento de ejecución (autorizado o no) queda registrado en
 `data/jarvis.db`, tabla `audit_log` — timestamp, tool, riesgo, si se
@@ -250,8 +262,10 @@ segundo plano. El ícono de bandeja tiene un menú rápido (Abrir, Escuchar/
 Pausar escucha, Estado, Configuración, Salir).
 
 El **hotkey global** `Ctrl+Alt+J` (configurable con `GLOBAL_HOTKEY` en
-`.env`) activa la escucha continua sin importar qué aplicación tengas al
-frente.
+`.env`) trae la ventana al frente sin importar qué aplicación tengas
+abierta, y de paso prende la escucha continua (si la voz ya terminó de
+cargar) para que puedas hablarle sin tocar el botón de micrófono. Volver a
+presionarlo oculta la ventana de nuevo.
 
 Desde el panel de **Configuración** podés activar que JARVIS **inicie
 automáticamente con Windows** — por-usuario, reversible en cualquier
@@ -340,6 +354,32 @@ FileAgent, por ejemplo, no puede consultar el estado del sistema aunque se
 lo pidas, porque directamente no tiene esa herramienta disponible. Las
 acciones que pedirían confirmación (riesgo medio o alto) la siguen pidiendo
 igual dentro de un agente delegado: delegar no es un atajo de permisos.
+
+## OpenCode Autonomous Worker
+
+JARVIS puede delegarle tareas largas de ingeniería de software a
+[opencode](https://opencode.ai) (un CLI de terceros, no forma parte de este
+repo) para que trabaje **de forma autónoma durante horas** en cualquier
+carpeta del equipo, sin bloquear el resto de JARVIS mientras tanto — podés
+seguir chateando, usando la voz o la GUI normalmente.
+
+Requiere tener `opencode` instalado (`~/.opencode/bin/opencode.exe`) y
+`OPENROUTER_API_KEY` configurada en `.env` (usa
+`openrouter/meta-llama/llama-3.3-70b-instruct` por defecto). Sin el
+binario, la tool/el panel lo informan claramente en vez de fallar oscuro.
+
+Dos formas de usarlo:
+- **Por chat**: pedile a JARVIS que trabaje en un proyecto ("iniciá
+  opencode en `C:\...\mi-proyecto` para que implemente X") — la tool
+  `opencode_iniciar` arranca la sesión en segundo plano y JARVIS te avisa
+  (en el chat, y por voz si la tenés activa) apenas termina.
+- **Desde la GUI**: el panel "OpenCode" del sidebar deja elegir la carpeta,
+  escribir la tarea, y ver/cancelar sesiones activas o revisar el log de
+  cualquier sesión anterior.
+
+`opencode_iniciar` es de **riesgo alto** — siempre pide confirmación: la
+sesión corre con permisos de edición y ejecución de comandos sin
+supervisión (`--auto`) durante toda su duración.
 
 ## Multi-Model Intelligence
 

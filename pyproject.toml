@@ -28,6 +28,7 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
+    "coverage>=7.0.0",
 ]
 build = [
     "pyinstaller>=6.0",
@@ -74,6 +75,19 @@ vision = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+
+[tool.coverage.run]
+source = ["app"]
+omit = [
+    "app/ui/static/*",
+    "app/voice/providers/faster_whisper/*",
+    "*/__main__.py",
+]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [build-system]
 requires = ["setuptools>=68.0"]

@@ -14,6 +14,7 @@ from app.tools.files import (
     CreateDirectoryTool,
     DeleteDirectoryTool,
     DeleteFileTool,
+    FindFolderTool,
     ListDirectoryTool,
     MoveFileTool,
     ReadFileTool,
@@ -22,6 +23,8 @@ from app.tools.files import (
 from app.tools.git import GitTool
 from app.tools.knowledge import build_knowledge_tools
 from app.tools.memory import ListNotesTool, ReadNoteTool, SaveNoteTool, SearchNotesTool
+from app.tools.opencode_bridge import OpenCodeCancelTool, OpenCodeLogTool, OpenCodeStartTool, OpenCodeStatusTool
+from app.opencode.manager import OpenCodeManager
 from app.tools.plugin_loader import load_plugins
 from app.tools.startup import StartupControlTool
 from app.tools.system import SystemInfoTool
@@ -44,6 +47,7 @@ def _base_tools(file_policy: FileAccessPolicy, workspace_path: Path, event_bus: 
         DeleteDirectoryTool(file_policy),
         MoveFileTool(file_policy),
         ListDirectoryTool(file_policy),
+        FindFolderTool(file_policy),
         SystemInfoTool(),
         RunCommandTool(),
         GitTool(file_policy, workspace_path, event_bus=event_bus),
@@ -113,6 +117,7 @@ def build_tool_registry(
     knowledge: KnowledgeServices | None = None,
     google_credentials_path: Path | None = None,
     google_token_path: Path | None = None,
+    opencode_manager: OpenCodeManager | None = None,
 ) -> dict[str, Tool]:
     """Construye el registro de tools que `JarvisCore` expone al LLM.
 
@@ -153,6 +158,15 @@ def build_tool_registry(
         + _web_tools()
         + _google_tools(google_creds, google_token)
     )
+
+    # opencode (Fase 13+): trabajador autónomo para ingeniería de software
+    if opencode_manager is not None:
+        todas = todas + (
+            OpenCodeStartTool(opencode_manager),
+            OpenCodeStatusTool(opencode_manager),
+            OpenCodeCancelTool(opencode_manager),
+            OpenCodeLogTool(opencode_manager),
+        )
 
     # Second Brain (Fase 2): las tools de conocimiento solo existen si la
     # capa está construida. `knowledge=None` deja el registro exactamente

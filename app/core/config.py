@@ -127,6 +127,19 @@ class Settings:
     google_credentials_path: Path = Path("credentials.json")
     google_token_path: Path = Path("data/google_token.json")
 
+    # Pedido explícito: sin esto, `leer_archivo`/`listar_carpeta`/etc. y el
+    # explorador de la GUI solo ven el workspace, el vault y
+    # `DOCUMENTS_ALLOWED` — cualquier otra carpeta necesita su ruta exacta.
+    # Con esto en true, cada unidad local es una raíz permitida (ver
+    # `FileAccessPolicy.full_disk()`) para que JARVIS pueda ubicar y operar
+    # sobre cualquier carpeta del equipo sin que el usuario tenga que
+    # tipear la ruta completa. `.ssh`, System32, Program Files, AppData y
+    # credenciales se siguen bloqueando siempre, incluso en este modo.
+    # Default false: expandir el acceso a todo el disco es una decisión de
+    # seguridad que el usuario tiene que tomar a propósito, no heredarla
+    # por instalar la app.
+    full_disk_access: bool = False
+
 
 def _resolve_path(raw: str) -> Path:
     path = Path(raw)
@@ -231,4 +244,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_index=int(os.getenv("CAMERA_INDEX", "0")),
         google_credentials_path=_resolve_path(os.getenv("GOOGLE_OAUTH_CREDENTIALS_PATH", "credentials.json")),
         google_token_path=_resolve_path(os.getenv("GOOGLE_OAUTH_TOKEN_PATH", "data/google_token.json")),
+        full_disk_access=_parse_bool("FULL_DISK_ACCESS", False),
     )

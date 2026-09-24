@@ -46,6 +46,7 @@ _OPENABLE_SUFFIXES = frozenset({
 from app.interfaces.tts_provider import TextToSpeechProvider
 from app.knowledge.services import KnowledgeServices
 from app.memory.vault import ObsidianVault
+from app.opencode.manager import OpenCodeManager
 from app.security.file_policy import FileAccessPolicy
 from app.ui.gui_confirmation import GuiConfirmationProvider
 from app.ui.hotkey import DEFAULT_COMBO, GlobalHotkeyListener
@@ -160,6 +161,7 @@ class JarvisWindow:
         start_hidden: bool = False,
         startup_service: StartupService | None = None,
         knowledge: KnowledgeServices | None = None,
+        opencode_manager: OpenCodeManager | None = None,
     ) -> None:
         self._controller = controller
         self._controller.on_toggle_listening_mode = self.toggle_listening
@@ -236,6 +238,14 @@ class JarvisWindow:
             if knowledge is not None
             else None
         )
+        # OpenCode Autonomous Worker (Fase 13): UNA sola instancia
+        # compartida entre la tool de chat (`OpenCodeStartTool`, armada con
+        # este mismo manager en `main.py`) y el panel de la GUI — antes
+        # `oc_start_session`/`oc_cancel_session`/etc. instanciaban un
+        # `OpenCodeManager()` nuevo en cada llamada, así que la bandeja
+        # `_processes` (los `Popen` reales) nunca coincidía entre una
+        # llamada y la siguiente y "Detener" nunca mataba nada de verdad.
+        self._opencode_manager = opencode_manager
         # Fase E (Desktop Access): "iniciar en segundo plano" — si está
         # activo, la ventana se queda oculta incluso después de cargar
         # (tray + servicios arrancan igual) hasta que el usuario la pide
@@ -282,6 +292,9 @@ class JarvisWindow:
         self._controller.events.subscribe("voice.transcribing", self._on_voice_stage)
         self._controller.events.subscribe("voice.transcription_empty", self._on_voice_stage)
         self._controller.events.subscribe("voice.transcription_ready", self._on_voice_stage)
+        # OpenCode (Fase 13): publicado por `OpenCodeManager` en cada
+        # cambio de estado de una sesión — ver `_on_opencode_status`.
+        self._controller.events.subscribe("opencode.session_status", self._on_opencode_status)
 
     def run(self) -> None:
         api = _Api(self)
@@ -512,10 +525,18 @@ class JarvisWindow:
         self._window_visible = False
 
     def _toggle_window(self) -> None:
+        """Único llamante real: `_trigger_hotkey` (vía
+        `ApplicationController.toggle_window`) — el hotkey global es la
+        forma de traer JARVIS al frente sin importar qué app tenga el foco,
+        así que al mostrar la ventana prende también la escucha continua de
+        una: si el usuario ya se tomó el trabajo de invocar el hotkey, es
+        porque quiere hablarle, no clickear el micrófono aparte."""
         if self._window_visible:
             self._hide_window()
         else:
             self._activate_window()
+            if self._continuous_listener is not None and self._stt is not None:
+                self.toggle_listening(True)
 
     def _show_panel_from_tray(self, panel: str) -> None:
         self._activate_window()
@@ -1012,9 +1033,7 @@ class JarvisWindow:
         (ej. tests), devuelve un estado vacío honesto en vez de fallar."""
         if self._settings is None:
             return {"path": path, "entries": [], "error": "El explorador de archivos no está disponible."}
-        policy = FileAccessPolicy(
-            (self._settings.workspace_path, self._settings.obsidian_vault_path, *self._settings.documents_allowed_paths)
-        )
+        policy = FileAccessPolicy.from_settings(self._settings)
         objetivo = path or str(self._settings.workspace_path)
         try:
             resuelto = policy.resolve(objetivo)
@@ -1049,6 +1068,38 @@ class JarvisWindow:
             await self._controller.speak_only(resultado)
         except Exception:
             log.exception("Error reproduciendo el resultado de una automatización por voz")
+
+    # --- OpenCode Autonomous Worker (Fase 13) ---------------------------
+
+    def _on_opencode_status(self, event: Event) -> None:
+        """Avisa cuando una sesión opencode termina — todo el sentido de
+        dejarla "trabajando sola por horas" es no tener que ir a
+        preguntarle a JARVIS si ya terminó. Solo los estados TERMINALES
+        generan aviso: "running"/"created" ya se confirman al toque en el
+        ToolResult de `opencode_iniciar` o en el panel de la GUI, así que
+        repetirlos acá sería ruido.
+
+        Corre en el mismo loop que publica el evento (`OpenCodeManager`
+        agenda su monitor con `call_soon_threadsafe` sobre `self._loop`, ver
+        `oc_start_session`), así que programar `_speak_opencode_result` acá
+        con `create_task` no cruza threads."""
+        data = event.payload
+        estado = data.get("status")
+        if estado not in ("completed", "failed", "cancelled"):
+            return
+        etiqueta = {"completed": "terminó", "failed": "falló", "cancelled": "fue cancelada"}[estado]
+        tarea = (data.get("task") or "")[:120]
+        detalle = data.get("result_summary") or data.get("error") or "(sin más detalle)"
+        texto = f"opencode {etiqueta} — sesión {data.get('session_id', '?')}: {tarea}\n{detalle}"
+        self._controller.events.publish(Event("message.automation", {"text": texto, "name": "opencode"}))
+        if self._loop is not None:
+            self._loop.create_task(self._speak_opencode_result(texto))
+
+    async def _speak_opencode_result(self, texto: str) -> None:
+        try:
+            await self._controller.speak_only(texto)
+        except Exception:
+            log.exception("Error reproduciendo por voz el resultado de una sesión opencode")
 
     # --- paneles informativos (Fase 12 Definitiva): _Api.get_*() los llama
     # bajo demanda desde JS (setInterval o al abrir la sección del sidebar).
@@ -1284,13 +1335,7 @@ class JarvisWindow:
                 ),
             }
 
-        policy = FileAccessPolicy(
-            (
-                self._settings.workspace_path,
-                self._settings.obsidian_vault_path,
-                *self._settings.documents_allowed_paths,
-            )
-        )
+        policy = FileAccessPolicy.from_settings(self._settings)
         try:
             ruta = policy.resolve(localizador)
         except PermissionError as exc:
@@ -1353,6 +1398,66 @@ class JarvisWindow:
             ruta.write_text(json.dumps(estado), encoding="utf-8")
         except Exception:
             log.warning("No se pudo guardar ui_state.json.", exc_info=True)
+
+    # --- OpenCode Autonomous Worker -------------------------------------
+    # Las cuatro tools de acá abajo comparten `self._opencode_manager` — la
+    # MISMA instancia que usa `OpenCodeStartTool` en el chat (armada una
+    # sola vez en `main.py` y pasada acá) — nunca `OpenCodeManager()` suelto
+    # por llamada: un manager nuevo por request tiene la bandeja de
+    # procesos reales (`_processes`) siempre vacía, así que "Detener" nunca
+    # llegaba a matar el subproceso de verdad, solo a marcar el estado.
+
+    def oc_start_session(self, project_path: str, task: str) -> dict[str, Any]:
+        """Inicia una sesión de opencode en background — sin bloquear el
+        puente de la GUI, que congelaría toda la ventana por la duración
+        entera de la sesión (potencialmente horas) si esperara acá."""
+        if self._opencode_manager is None:
+            return {"success": False, "error": "OpenCode no está disponible en esta sesión."}
+        if self._loop is None:
+            return {"success": False, "error": "JARVIS todavía está arrancando — probá de nuevo en un momento."}
+        session = self._opencode_manager.create_session(project_path, task)
+        started = self._opencode_manager.start_session(session.session_id, self._loop)
+        if not started:
+            return {"success": False, "error": session.error, "session_id": session.session_id}
+        return {
+            "success": True,
+            "session_id": session.session_id,
+            "status": session.status.value,
+        }
+
+    def oc_get_sessions(self) -> list[dict[str, Any]]:
+        """Lista todas las sesiones de opencode."""
+        if self._opencode_manager is None:
+            return []
+        return [s.to_dict() for s in self._opencode_manager.list_sessions()]
+
+    def oc_cancel_session(self, session_id: str) -> bool:
+        """Cancela una sesión de opencode — mata el proceso real."""
+        if self._opencode_manager is None:
+            return False
+        return self._opencode_manager.cancel_session(session_id)
+
+    def oc_get_log(self, session_id: str, tail: int = 50) -> str:
+        """Obtiene el log de una sesión."""
+        if self._opencode_manager is None:
+            return ""
+        return self._opencode_manager.get_session_log(session_id, tail=tail)
+
+    def oc_browse_folder(self) -> str | None:
+        """Abre un diálogo nativo de selección de carpeta."""
+        if self._window is None:
+            return None
+        try:
+            import webview
+            result = self._window.create_file_dialog(
+                webview.FOLDER_DIALOG,
+                allow_multiple=False,
+            )
+            if result and len(result) > 0:
+                return result[0] if isinstance(result[0], str) else str(result[0])
+        except Exception:
+            log.warning("No se pudo abrir diálogo de carpetas.", exc_info=True)
+        return None
 
 
 class _Api:
@@ -1455,3 +1560,25 @@ class _Api:
 
     def set_tool_enabled(self, name: str, enabled: bool) -> None:
         self._window.set_tool_enabled(name, enabled)
+
+    # --- OpenCode Autonomous Worker -----------------------------------
+
+    def oc_start_session(self, project_path: str, task: str) -> dict[str, Any]:
+        """Inicia una sesión de opencode en background."""
+        return self._window.oc_start_session(project_path, task)
+
+    def oc_get_sessions(self) -> list[dict[str, Any]]:
+        """Lista todas las sesiones de opencode."""
+        return self._window.oc_get_sessions()
+
+    def oc_cancel_session(self, session_id: str) -> bool:
+        """Cancela una sesión de opencode."""
+        return self._window.oc_cancel_session(session_id)
+
+    def oc_get_log(self, session_id: str, tail: int = 50) -> str:
+        """Obtiene el log de una sesión."""
+        return self._window.oc_get_log(session_id, tail)
+
+    def oc_browse_folder(self) -> str | None:
+        """Abre un diálogo de selección de carpeta."""
+        return self._window.oc_browse_folder()
