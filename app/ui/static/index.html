@@ -50,6 +50,7 @@
       <button class="nav-item" data-panel="tools"><span class="nav-icon">🛠</span><span>Tools</span></button>
       <button class="nav-item" data-panel="terminal"><span class="nav-icon">⌘</span><span>Terminal</span></button>
       <button class="nav-item" data-panel="files"><span class="nav-icon">🗎</span><span>Files</span></button>
+      <button class="nav-item" data-panel="opencode"><span class="nav-icon">⚡</span><span>OpenCode</span></button>
       <button class="nav-item" data-panel="memory"><span class="nav-icon">🗂</span><span>Memory</span></button>
       <button class="nav-item" data-panel="galaxy"><span class="nav-icon">✦</span><span>Galaxy</span></button>
       <button class="nav-item" data-panel="automations"><span class="nav-icon">⏱</span><span>Automation</span></button>
@@ -249,6 +250,32 @@
         <p class="panel-desc">Explorador de solo lectura. Arranca en el workspace; con "⬆ .." podés subir a cualquier carpeta permitida (ver <code>DOCUMENTS_ALLOWED</code> en <code>.env</code>).</p>
         <div class="files-breadcrumb" id="filesBreadcrumb"></div>
         <div class="files-tree" id="filesBody"><div class="empty-hint">Cargando…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-opencode" data-view="opencode">
+      <div class="panel-page">
+        <h2>OpenCode Autonomous Worker</h2>
+        <p class="panel-desc">Trabajo autónomo de ingeniería de software. Seleccioná una carpeta del proyecto y escribí la tarea — opencode trabajará de forma independiente.</p>
+
+        <h3>Proyecto</h3>
+        <div class="oc-folder-row">
+          <input type="text" id="ocProjectPath" class="oc-input" placeholder="Ruta al proyecto (ej: C:\Users\velas\JARVIS)" />
+          <button type="button" class="oc-btn" id="ocBrowseBtn">Examinar</button>
+        </div>
+
+        <h3>Tarea</h3>
+        <textarea id="ocTaskInput" class="oc-textarea" rows="4" placeholder="Describe la tarea que opencode debe realizar...&#10;Ej: Implementar un sistema de logging estructurado en app/core/logging_setup.py con soporte para JSON output y rotación de archivos."></textarea>
+
+        <div class="oc-actions-row">
+          <button type="button" class="oc-btn-primary" id="ocStartBtn">▶ Iniciar trabajo autónomo</button>
+        </div>
+
+        <h3>Sesiones activas</h3>
+        <div id="ocActiveSessions" class="oc-sessions-list"><div class="empty-hint">No hay sesiones activas.</div></div>
+
+        <h3>Historial reciente</h3>
+        <div id="ocRecentSessions" class="oc-sessions-list"><div class="empty-hint">Sin sesiones anteriores.</div></div>
       </div>
     </section>
 
