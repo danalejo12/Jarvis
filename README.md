@@ -340,14 +340,20 @@ resultado de cada paso.
 
 ## Agentes especializados
 
-JARVIS puede delegar una tarea a uno de estos cuatro agentes en vez de
+JARVIS puede delegar una tarea a uno de estos agentes en vez de
 resolverla con herramientas genéricas — vos no necesitás invocarlos
 explícitamente, JARVIS decide cuándo tiene sentido:
 
-- **CodingAgent**: escribe y ejecuta código o comandos de PowerShell.
-- **ResearchAgent**: busca en tu memoria (Obsidian) y en archivos locales.
+- **CodingAgent**: implementa con el trabajador autónomo (opencode), hace
+  commits con git y valida con tests reales antes de dar algo por terminado.
+- **ResearchAgent**: busca en tu memoria (Obsidian), tu base de conocimiento
+  y la web, citando las fuentes.
 - **FileAgent**: lee, escribe y organiza archivos y carpetas.
 - **SystemAgent**: controla aplicaciones/ventanas y consulta el sistema.
+- **ComputerAgent**: opera apps de escritorio como una persona, en ciclos de
+  observar (`leer_interfaz`/`leer_texto`), actuar (`accion_interfaz`: clic,
+  escribir, seleccionar, alternar) y verificar el resultado antes del
+  siguiente paso. Cada acción pide confirmación.
 
 Cada agente ve solo el subconjunto de herramientas de su especialidad — un
 FileAgent, por ejemplo, no puede consultar el estado del sistema aunque se
@@ -431,6 +437,10 @@ Visión local, extra opcional: `pip install -e ".[vision]"`.
   coordenadas, vía UI Automation de Windows
   ([pywinauto](https://github.com/pywinauto/pywinauto)). Solo lectura. Las
   apps Electron/web exponen pocos controles; para esas, usa `leer_texto`.
+- `accion_interfaz`: clic, escribir, seleccionar o alternar un control por su
+  nombre, y devuelve cómo quedó la ventana después. Riesgo alto: siempre pide
+  confirmación con la ventana, el control y el texto exactos. Si el nombre es
+  ambiguo no adivina (lista los candidatos) y nunca toca campos de contraseña.
 - `analizar_camara`: foto con la webcam (OpenCV) analizada por el modelo con
   visión. Desactivada por defecto (`CAMERA_ENABLED=false`); aun activada,
   cada foto pide confirmación. La cámara se apaga apenas toma la foto.

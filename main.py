@@ -33,12 +33,13 @@ from app.tools.agents import DelegateToAgentTool
 from app.tools.introspection import JarvisStatusTool
 from app.tools.registry import build_tool_registry
 from app.tools.workflows import CreateWorkflowTool, ListWorkflowsTool, RunWorkflowTool, WorkflowHistoryTool
+from app.tools.computer import UIActionTool
 from app.tools.vision import CameraAnalysisTool, ReadTextTool, ReadUITool, ScreenAnalysisTool
 from app.ui.provider_status import ALL_PROVIDER_IDS
 from app.vision.camera import CameraCapture
 from app.vision.capture import ScreenCapture
 from app.vision.ocr import LocalOCR
-from app.vision.ui_tree import UIInspector
+from app.vision.ui_actions import UIController
 from app.workflows.history import WorkflowHistory
 from app.workflows.runner import WorkflowRunner
 from app.workflows.scheduler import WorkflowScheduler
@@ -250,12 +251,10 @@ def _build_jarvis_core(
     # del resto de las tools, depende del provider y del permission_manager
     # de este mismo core, no solo del vault — cada agente delegado reutiliza
     # ambos en vez de tener los suyos propios.
-    delegate = DelegateToAgentTool(
-        provider=provider,
-        database_path=settings.database_path,
-        tools=tools,
-        permission_manager=permissions,
-    )
+    # Se construye DESPUÉS de las tools de visión (abajo): recibe el dict
+    # de tools por referencia en el momento de crearse, y el ComputerAgent
+    # necesita leer_interfaz/accion_interfaz/leer_texto.
+    #
     # analizar_pantalla (Fase 11) tampoco vive en build_tool_registry() por
     # la misma razón que delegar_tarea: depende del provider (necesita un
     # proveedor con visión, vía el mismo ModelRouter), no solo del vault.
@@ -265,17 +264,28 @@ def _build_jarvis_core(
     # leer_texto: OCR local (RapidOCR), la imagen no sale del equipo. El
     # motor carga sus modelos recién en la primera lectura.
     read_text = ReadTextTool(screen_capture=screen_capture, ocr=LocalOCR(), camera=camera)
-    read_ui = ReadUITool(inspector=UIInspector())
+    # Un solo UIController para leer y actuar: comparten el hilo COM de UI
+    # Automation (ver `UIInspector`).
+    ui_controller = UIController()
+    read_ui = ReadUITool(inspector=ui_controller)
+    ui_action = UIActionTool(controller=ui_controller)
     tools = {
         **tools,
-        delegate.name: delegate,
         screen_analysis.name: screen_analysis,
         read_text.name: read_text,
         read_ui.name: read_ui,
+        ui_action.name: ui_action,
     }
     if camera is not None:
         camera_analysis = CameraAnalysisTool(camera=camera, vision_provider=provider)
         tools = {**tools, camera_analysis.name: camera_analysis}
+    delegate = DelegateToAgentTool(
+        provider=provider,
+        database_path=settings.database_path,
+        tools=tools,
+        permission_manager=permissions,
+    )
+    tools = {**tools, delegate.name: delegate}
     # estado_jarvis (Sprint de Reliability): `tool_names` se resuelve en
     # cada ejecución sobre el dict `tools` FINAL (cierre, no una copia) —
     # incluye esta misma tool y refleja habilitar/deshabilitar en vivo vía

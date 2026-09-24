@@ -96,6 +96,42 @@ AGENT_SPECS: dict[str, AgentSpec] = {
             }
         ),
     ),
+    # PHASE 4: usa el escritorio como una persona — lee la interfaz, actúa
+    # sobre un control y verifica el resultado antes del siguiente paso.
+    # Cada `accion_interfaz` es HIGH (pide confirmación): el agente nunca
+    # hace clics sin que el usuario los vea y los apruebe.
+    "computer": AgentSpec(
+        id="computer",
+        name="ComputerAgent",
+        description=(
+            "Opera aplicaciones de escritorio como una persona: lee la ventana, "
+            "hace clic, escribe y verifica cada paso. Útil para tareas en apps "
+            "sin API (configuración de Windows, programas instalados)."
+        ),
+        system_prompt=(
+            "Eres ComputerAgent, el especialista de JARVIS en operar el "
+            "escritorio. Trabajás en ciclos estrictos: 1) OBSERVAR con "
+            "leer_interfaz (o leer_texto si la app no expone controles); "
+            "2) ACTUAR con UNA sola accion_interfaz, usando el nombre exacto "
+            "del control que observaste; 3) VERIFICAR en la observación que "
+            "devuelve accion_interfaz que pasó lo esperado. Si no pasó, no "
+            "sigas adelante: observá de nuevo y corregí, o explicá qué "
+            "falló. Nunca encadenes acciones sin verificar la anterior, nunca "
+            "inventes nombres de controles y nunca des la tarea por "
+            "terminada sin haber visto en pantalla el resultado final."
+        ),
+        tool_names=frozenset(
+            {
+                "listar_ventanas",
+                "controlar_ventana",
+                "abrir_aplicacion",
+                "leer_interfaz",
+                "leer_texto",
+                "accion_interfaz",
+                "analizar_pantalla",
+            }
+        ),
+    ),
 }
 
 

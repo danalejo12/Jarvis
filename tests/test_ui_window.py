@@ -858,7 +858,7 @@ def test_get_agents_lists_the_static_agent_registry(tmp_path):
 
     agents = window.get_agents()
 
-    assert {a["id"] for a in agents} == {"coding", "research", "files", "system"}
+    assert {a["id"] for a in agents} == {"coding", "research", "files", "system", "computer"}
     assert all(a["name"] and a["description"] for a in agents)
 
 
