@@ -167,9 +167,9 @@ class Chunker:
             if len(parrafo) <= self._config.max_chars:
                 unidades.append(parrafo)
                 continue
+            # Nunca sale una oración vacía: `parrafo` ya viene recortado y el
+            # corte exige puntuación antes y mayúscula después.
             for oracion in (o.strip() for o in _SENTENCE_END.split(parrafo)):
-                if not oracion:
-                    continue
                 if len(oracion) <= self._config.max_chars:
                     unidades.append(oracion)
                 else:

@@ -441,7 +441,10 @@ class TestRunnerTool(Tool):
         # "________________________ ERROR collecting archivo.py ________________________"
         # — nunca al principio exacto de la línea, así que no se ancla con "^".
         errores_coleccion = 0
-        for m in re.finditer(r"ERROR collecting (\S+?) ?_*\s*\n(.*?)(?=\n=+ |\Z)", texto, re.DOTALL):
+        # El bloque termina en la siguiente cabecera "____ ERROR collecting"
+        # (o cualquier "____ título ____") además de en la línea "=== ... ===":
+        # con varios errores seguidos, el primero se tragaba a los demás.
+        for m in re.finditer(r"ERROR collecting (\S+?) ?_*\s*\n(.*?)(?=\n_{3,} |\n=+ |\Z)", texto, re.DOTALL):
             archivo, bloque = m.groups()
             excepcion = re.search(r"^E\s+(\S.*)$", bloque, re.MULTILINE)
             mensaje = excepcion.group(1) if excepcion else "Error de colección (import/sintaxis)."
