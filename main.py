@@ -33,7 +33,9 @@ from app.tools.agents import DelegateToAgentTool
 from app.tools.introspection import JarvisStatusTool
 from app.tools.registry import build_tool_registry
 from app.tools.workflows import CreateWorkflowTool, ListWorkflowsTool, RunWorkflowTool, WorkflowHistoryTool
+from app.agents.catalog import AgentCatalog
 from app.tools.computer import UIActionTool
+from app.tools.specialists import ConsultSpecialistTool, SearchSpecialistTool
 from app.tools.vision import CameraAnalysisTool, ReadTextTool, ReadUITool, ScreenAnalysisTool
 from app.ui.provider_status import ALL_PROVIDER_IDS
 from app.vision.camera import CameraCapture
@@ -287,6 +289,14 @@ def _build_jarvis_core(
         permission_manager=permissions,
     )
     tools = {**tools, delegate.name: delegate}
+    # Especialistas del catálogo (~/.claude/agents): mismo provider y mismos
+    # permisos que delegar_tarea, pero solo con tools de lectura/investigación.
+    catalog = AgentCatalog(settings.agents_catalog_path)
+    specialist_tools = (
+        SearchSpecialistTool(catalog),
+        ConsultSpecialistTool(catalog, provider, settings.database_path, tools, permission_manager=permissions),
+    )
+    tools = {**tools, **{t.name: t for t in specialist_tools}}
     # estado_jarvis (Sprint de Reliability): `tool_names` se resuelve en
     # cada ejecución sobre el dict `tools` FINAL (cierre, no una copia) —
     # incluye esta misma tool y refleja habilitar/deshabilitar en vivo vía

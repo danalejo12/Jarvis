@@ -117,6 +117,13 @@ class Settings:
     camera_enabled: bool = False
     camera_index: int = 0
 
+    # Catálogo de agentes especialistas (formato de agentes de Claude Code:
+    # un .md por agente con frontmatter name/description). JARVIS los busca
+    # con `buscar_especialista` y les encarga tareas con
+    # `consultar_especialista`. Si la carpeta no existe, el catálogo está
+    # vacío y las dos tools lo dicen.
+    agents_catalog_path: Path = Path.home() / ".claude" / "agents"
+
     # Gmail + Google Calendar (opcional). `google_credentials_path` es el
     # OAuth client ID ("Desktop app") que se descarga de Google Cloud
     # Console — sin ese archivo, las tools de Gmail/Calendar informan
@@ -242,6 +249,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         voice_auto_listen=_parse_bool("VOICE_AUTO_LISTEN", False),
         camera_enabled=_parse_bool("CAMERA_ENABLED", False),
         camera_index=int(os.getenv("CAMERA_INDEX", "0")),
+        agents_catalog_path=Path(os.getenv("AGENTS_CATALOG_PATH", "") or Path.home() / ".claude" / "agents"),
         google_credentials_path=_resolve_path(os.getenv("GOOGLE_OAUTH_CREDENTIALS_PATH", "credentials.json")),
         google_token_path=_resolve_path(os.getenv("GOOGLE_OAUTH_TOKEN_PATH", "data/google_token.json")),
         full_disk_access=_parse_bool("FULL_DISK_ACCESS", False),

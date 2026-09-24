@@ -368,6 +368,21 @@ lo pidas, porque directamente no tiene esa herramienta disponible. Las
 acciones que pedirían confirmación (riesgo medio o alto) la siguen pidiendo
 igual dentro de un agente delegado: delegar no es un atajo de permisos.
 
+### Catálogo de especialistas
+
+Además de esos agentes, JARVIS tiene un catálogo de especialistas: los
+agentes en formato Claude Code (un `.md` por agente, con `name`,
+`description` y el prompt en el cuerpo) de `~/.claude/agents`, o de la
+carpeta que indiques en `AGENTS_CATALOG_PATH`. Con `buscar_especialista`
+encuentra el experto adecuado (SEO, seguridad, finanzas, legal, juegos…) y
+con `consultar_especialista` le encarga la tarea. El especialista trabaja
+en una conversación aislada con su propio prompt y solo puede leer e
+investigar (web, memoria, notas, archivos): son prompts de terceros, así
+que no ejecutan comandos, no escriben archivos, no mandan correos ni hacen
+clics. Si querés que se haga algo con su respuesta, lo decide JARVIS
+contigo. Los archivos se leen en cada consulta: agregar o quitar un
+agente no requiere reiniciar.
+
 ## OpenCode Autonomous Worker
 
 JARVIS puede delegarle tareas largas de ingeniería de software a
