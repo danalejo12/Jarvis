@@ -85,8 +85,6 @@ class UIController(UIInspector):
                 objetivo.select()
             else:
                 objetivo.toggle()
-        except UIActionError:
-            raise
         except Exception as exc:  # noqa: BLE001 — errores COM/patrón no soportado
             raise UIActionError(f"No se pudo hacer '{action}' sobre {etiqueta}: {exc}") from exc
 

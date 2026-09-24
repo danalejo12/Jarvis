@@ -84,6 +84,12 @@ def parse_workflow(source: str) -> WorkflowDefinition:
     if not isinstance(data, dict):
         raise WorkflowDefinitionError("El workflow debe ser un objeto YAML con 'nombre' y 'pasos'.")
 
+    if isinstance(data.get("nombre"), bool):
+        # YAML lee `nombre: No` / `Off` / `Sí` como booleano, y el texto
+        # original ya no se puede recuperar.
+        raise WorkflowDefinitionError(
+            "'nombre' se leyó como verdadero/falso: ponlo entre comillas (ej. nombre: \"Off\")."
+        )
     nombre = str(data.get("nombre") or "").strip()
     if not nombre:
         raise WorkflowDefinitionError("Falta 'nombre'.")
