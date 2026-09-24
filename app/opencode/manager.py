@@ -203,7 +203,6 @@ class OpenCodeManager:
         try:
             log_file = Path(session.log_file)
             log_file.parent.mkdir(parents=True, exist_ok=True)
-            fh = open(log_file, "w", encoding="utf-8")
 
             cmd = [
                 str(self._bin),
@@ -214,16 +213,20 @@ class OpenCodeManager:
                 session.task,
             ]
 
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(project),
-                stdout=fh,
-                stderr=subprocess.STDOUT,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                env=self._env,
-                encoding="utf-8",
-                errors="replace",
-            )
+            # El hijo hereda su propia copia del handle del log: el padre
+            # lo cierra apenas arranca el proceso (antes quedaba abierto
+            # para siempre, uno por sesión, también si Popen fallaba).
+            with open(log_file, "w", encoding="utf-8") as fh:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(project),
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    env=self._env,
+                    encoding="utf-8",
+                    errors="replace",
+                )
             self._processes[session_id] = proc
 
             self._save_sessions()
@@ -269,7 +272,6 @@ class OpenCodeManager:
         try:
             log_file = Path(session.log_file)
             log_file.parent.mkdir(parents=True, exist_ok=True)
-            fh = open(log_file, "w", encoding="utf-8")
 
             cmd = [
                 str(self._bin),
@@ -280,16 +282,18 @@ class OpenCodeManager:
                 session.task,
             ]
 
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(project),
-                stdout=fh,
-                stderr=subprocess.STDOUT,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                env=self._env,
-                encoding="utf-8",
-                errors="replace",
-            )
+            # Ver start_session: el handle del padre se cierra al arrancar.
+            with open(log_file, "w", encoding="utf-8") as fh:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(project),
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    env=self._env,
+                    encoding="utf-8",
+                    errors="replace",
+                )
             self._processes[session_id] = proc
 
             self._save_sessions()
@@ -297,7 +301,6 @@ class OpenCodeManager:
 
             # Esperar a que termine
             proc.wait()
-            fh.close()
 
             session.exit_code = proc.returncode
             if proc.returncode == 0:
