@@ -52,6 +52,8 @@ from app.ui.gui_confirmation import GuiConfirmationProvider
 from app.ui.hotkey import DEFAULT_COMBO, GlobalHotkeyListener
 from app.ui.tray import JarvisTray
 from app.voice.wake_word import is_greeting_only
+from app.workflows.history import WorkflowHistory
+from app.workflows.storage import list_workflows
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -1203,6 +1205,39 @@ class JarvisWindow:
         result = await tool.execute(nombre=nombre, habilitada=habilitada)
         return str(result.output) if result.success else str(result.error)
 
+    def get_workflows(self) -> list[dict]:
+        if self._vault is None:
+            return []
+        history = WorkflowHistory(self._settings.database_path) if self._settings is not None else None
+        filas = []
+        for workflow in list_workflows(self._vault):
+            ultima = history.recent(workflow.name, limit=1) if history is not None else []
+            filas.append(
+                {
+                    "name": workflow.name,
+                    "description": workflow.description,
+                    "trigger": workflow.trigger,
+                    "enabled": workflow.enabled,
+                    "steps": len(workflow.steps),
+                    "last_status": ultima[0].status if ultima else None,
+                    "last_run": ultima[0].started_at if ultima else None,
+                }
+            )
+        return filas
+
+    async def run_workflow(self, nombre: str) -> None:
+        """Botón "Ejecutar" del panel. Va por la tool `ejecutar_workflow`
+        del core de la sesión, así que los pasos de riesgo y las
+        aprobaciones abren el mismo modal de confirmación que el chat. El
+        resultado llega por el canal de avisos de automatizaciones."""
+        tool = self._controller.core.tools.get("ejecutar_workflow")
+        if tool is None:
+            texto = "La tool de workflows no está disponible."
+        else:
+            result = await tool.execute(nombre=nombre)
+            texto = str(result.output or result.error)
+        await self._handle_automation_result(Automation(name=f"Workflow {nombre}", trigger="", prompt=""), texto)
+
     def get_agents(self) -> list[dict]:
         return [
             {"id": spec.id, "name": spec.name, "description": spec.description}
@@ -1506,6 +1541,14 @@ class _Api:
         if self._window._loop is None:
             return
         asyncio.run_coroutine_threadsafe(self._window.toggle_automation(nombre, habilitada), self._window._loop)
+
+    def get_workflows(self) -> list[dict]:
+        return self._window.get_workflows()
+
+    def run_workflow(self, nombre: str) -> None:
+        if self._window._loop is None:
+            return
+        asyncio.run_coroutine_threadsafe(self._window.run_workflow(nombre), self._window._loop)
 
     def get_agents(self) -> list[dict]:
         return self._window.get_agents()

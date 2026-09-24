@@ -15,6 +15,7 @@
     memoryBody: document.getElementById("memoryBody"),
     toolsBody: document.getElementById("toolsBody"),
     automationsBody: document.getElementById("automationsBody"),
+    workflowsBody: document.getElementById("workflowsBody"),
     agentsBody: document.getElementById("agentsBody"),
     autostartToggle: document.getElementById("autostartToggle"),
     hotkeyDisplay: document.getElementById("hotkeyDisplay"),
@@ -590,6 +591,48 @@
     } catch (e) { /* noop */ }
   }
 
+  async function refreshWorkflows() {
+    try {
+      const workflows = (await call("get_workflows")) || [];
+      el.workflowsBody.innerHTML = "";
+      if (!workflows.length) {
+        el.workflowsBody.appendChild(emptyRow("No hay workflows. Pídele a JARVIS que cree uno."));
+        return;
+      }
+      for (const workflow of workflows) {
+        const row = document.createElement("div");
+        row.className = "tool-row";
+        const name = document.createElement("span");
+        name.className = "tool-name";
+        name.textContent = workflow.name;
+        const desc = document.createElement("span");
+        desc.className = "tool-desc";
+        const programa = workflow.trigger ? ` — ${workflow.trigger}` : "";
+        const ultima = workflow.last_status
+          ? `${workflow.last_status} (${workflow.last_run.slice(0, 16).replace("T", " ")})`
+          : "nunca";
+        desc.textContent = `${workflow.steps} pasos${programa} — última: ${ultima}`;
+        const run = document.createElement("button");
+        run.type = "button";
+        run.className = "toggle-btn";
+        run.dataset.on = String(workflow.enabled);
+        run.textContent = workflow.enabled ? "EJECUTAR" : "DESHABILITADO";
+        run.disabled = !workflow.enabled;
+        run.addEventListener("click", async () => {
+          // El resultado llega al chat como aviso; acá solo se marca que
+          // arrancó, y el panel se refresca cuando el usuario vuelve.
+          run.disabled = true;
+          run.textContent = "EN CURSO…";
+          await call("run_workflow", workflow.name);
+        });
+        row.appendChild(name);
+        row.appendChild(desc);
+        row.appendChild(run);
+        el.workflowsBody.appendChild(row);
+      }
+    } catch (e) { /* noop */ }
+  }
+
   async function refreshAgents() {
     try {
       const agents = (await call("get_agents")) || [];
@@ -666,7 +709,7 @@
       if (panel === "home") refreshHome();
       if (panel === "memory") refreshMemory();
       if (panel === "tools") refreshTools();
-      if (panel === "automations") refreshAutomations();
+      if (panel === "automations") { refreshAutomations(); refreshWorkflows(); }
       if (panel === "agent") { refreshAgentView(); refreshAgents(); }
       if (panel === "terminal") refreshTerminal();
       if (panel === "files") refreshFiles(currentFilesPath);

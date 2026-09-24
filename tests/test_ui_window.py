@@ -882,6 +882,69 @@ async def test_toggle_automation_without_the_tool_reports_unavailable(tmp_path):
     assert "no está disponible" in resultado
 
 
+def test_get_workflows_lists_vault_workflows_with_last_run(tmp_path):
+    from app.memory.vault import ObsidianVault
+    from app.workflows.history import WorkflowHistory, WorkflowRun
+    from app.workflows.models import parse_workflow
+    from app.workflows.storage import save_workflow
+
+    vault = ObsidianVault(tmp_path / "vault")
+    settings = _settings_with_log_dir(tmp_path)
+    save_workflow(vault, parse_workflow("nombre: Diario\ntrigger: daily@08:00\npasos:\n  - {id: a, prompt: x}\n"))
+    save_workflow(vault, parse_workflow("nombre: Nuevo\npasos:\n  - {id: a, prompt: x}\n  - {id: b, prompt: y}\n"))
+    WorkflowHistory(settings.database_path).save(
+        WorkflowRun(run_id="r1", workflow="Diario", trigger="programado", status="success",
+                    started_at="2026-09-24T08:00:00")
+    )
+    window, _ = _attached_window_with_core(_core(tmp_path), vault=vault, settings=settings)
+
+    filas = {w["name"]: w for w in window.get_workflows()}
+
+    assert filas["Diario"]["trigger"] == "daily@08:00"
+    assert filas["Diario"]["last_status"] == "success"
+    assert filas["Nuevo"]["steps"] == 2
+    assert filas["Nuevo"]["last_status"] is None
+
+
+def test_get_workflows_returns_empty_without_vault(tmp_path):
+    window, _ = _attached_window_with_core(_core(tmp_path))
+
+    assert window.get_workflows() == []
+
+
+async def test_run_workflow_posts_the_result_as_a_notification(tmp_path):
+    from app.interfaces.tool import RiskLevel, Tool, ToolResult
+
+    class _FakeRunWorkflow(Tool):
+        name = "ejecutar_workflow"
+        description = "x"
+        risk_level = RiskLevel.LOW
+        input_schema = {"type": "object", "properties": {}}
+        nombres: list[str] = []
+
+        async def execute(self, **kwargs):
+            self.nombres.append(kwargs["nombre"])
+            return ToolResult(success=True, output="Workflow 'Diario' [abc]: success")
+
+    tool = _FakeRunWorkflow()
+    core = JarvisCore(_StubProvider(), ConversationContext(tmp_path / "jarvis.db"), tools={tool.name: tool})
+    init_db(tmp_path / "jarvis.db")
+    window, fake_window = _attached_window(core, stt=None, tts=None)
+
+    await window.run_workflow("Diario")
+
+    assert tool.nombres == ["Diario"]
+    assert any('"automation"' in c and "Workflow Diario" in c for c in _dispatched_events(fake_window))
+
+
+async def test_run_workflow_without_the_tool_reports_unavailable(tmp_path):
+    window, fake_window = _attached_window(_core(tmp_path), stt=None, tts=None)
+
+    await window.run_workflow("Diario")
+
+    assert any("no est" in c for c in _dispatched_events(fake_window))
+
+
 # --- autostart / StartupService (Fase 12 Definitiva + Sprint Reliability) ---
 # `JarvisWindow` ya no llama a `app.core.autostart`/`winreg` directamente —
 # todo pasa por `StartupService` (único punto de verdad real, compartido
