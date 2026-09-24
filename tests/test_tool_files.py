@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from app.interfaces.tool import RiskLevel
 from app.security.file_policy import FileAccessPolicy
+from app.tools import files as files_module
 from app.tools.files import (
     CreateDirectoryTool,
     DeleteDirectoryTool,
+    FindFolderTool,
     ListDirectoryTool,
     MoveFileTool,
     ReadFileTool,
@@ -193,3 +197,69 @@ async def test_move_file_refuses_to_move_allowed_root(tmp_path):
 
     assert result.success is False
     assert tmp_path.exists()
+
+
+async def test_find_folder_matches_by_case_insensitive_substring(tmp_path):
+    (tmp_path / "proyectos" / "Jarvis-Assistant").mkdir(parents=True)
+    policy = FileAccessPolicy((tmp_path,))
+
+    result = await FindFolderTool(policy).execute(nombre="jarvis")
+
+    assert result.success is True
+    assert str(tmp_path / "proyectos" / "Jarvis-Assistant") in result.output
+
+
+async def test_find_folder_reports_no_matches_honestly(tmp_path):
+    policy = FileAccessPolicy((tmp_path,))
+
+    result = await FindFolderTool(policy).execute(nombre="no-existe-esta-carpeta")
+
+    assert result.success is True
+    assert "no se encontró" in result.output.lower()
+
+
+async def test_find_folder_requires_a_name(tmp_path):
+    result = await FindFolderTool(FileAccessPolicy((tmp_path,))).execute(nombre="  ")
+
+    assert result.success is False
+
+
+async def test_find_folder_never_descends_into_a_sensitive_branch(tmp_path):
+    # La carpeta "jarvis" está DENTRO de "AppData" — nunca debería aparecer,
+    # ni siquiera con FULL_DISK_ACCESS, porque la poda ni siquiera baja ahí.
+    (tmp_path / "AppData" / "jarvis").mkdir(parents=True)
+    (tmp_path / "Documentos" / "jarvis").mkdir(parents=True)
+    policy = FileAccessPolicy((tmp_path,))
+
+    result = await FindFolderTool(policy).execute(nombre="jarvis")
+
+    assert result.success is True
+    assert str(tmp_path / "AppData" / "jarvis") not in result.output
+    assert str(tmp_path / "Documentos" / "jarvis") in result.output
+
+
+async def test_find_folder_caps_the_number_of_results(tmp_path):
+    for i in range(5):
+        (tmp_path / f"jarvis-{i}").mkdir()
+    policy = FileAccessPolicy((tmp_path,))
+    tool = FindFolderTool(policy)
+    tool._MAX_RESULTS = 2
+
+    result = await tool.execute(nombre="jarvis")
+
+    assert result.success is True
+    assert len(result.output.splitlines()) == 2
+
+
+async def test_find_folder_searches_home_directory_first(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "jarvis").mkdir(parents=True)
+    (tmp_path / "otra-raiz" / "jarvis-tardio").mkdir(parents=True)
+    monkeypatch.setattr(files_module.Path, "home", classmethod(lambda cls: home))
+    policy = FileAccessPolicy((tmp_path,))
+    tool = FindFolderTool(policy)
+    tool._MAX_RESULTS = 1
+
+    result = await tool.execute(nombre="jarvis")
+
+    assert result.output.strip() == str(home / "jarvis")

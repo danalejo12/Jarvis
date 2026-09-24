@@ -236,7 +236,7 @@ class TestAperturaDeDocumentos:
         """Indexar y abrir son la misma clase de acceso: la política de
         archivos aplica igual."""
         bloque = window_src[window_src.index("def open_source_document"):]
-        assert "FileAccessPolicy(" in bloque[:3000]
+        assert "FileAccessPolicy" in bloque[:3000]
 
     def test_hay_una_allow_list_de_extensiones(self, window_src):
         """`os.startfile` sobre un ejecutable lo CORRE: enumerar lo peligroso

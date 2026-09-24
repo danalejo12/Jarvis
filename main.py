@@ -196,6 +196,7 @@ def _build_jarvis_core(
     current_task: Callable[[], dict[str, Any] | None] | None = None,
     knowledge: "KnowledgeServices | None" = None,
     personality_prompt: str = "",
+    opencode_manager: "OpenCodeManager | None" = None,
 ) -> JarvisCore:
     # Second Brain (Fases 1 y 2): una sola construcción de la capa de
     # conocimiento por core — grafo, vectores, ingestión, RAG y memoria de
@@ -211,13 +212,21 @@ def _build_jarvis_core(
     knowledge = knowledge or build_knowledge_services(settings, vault, event_bus=event_bus)
     provider = _build_model_router(settings, vault, knowledge.projects, personality_prompt)
     context = ConversationContext(settings.database_path)
-    file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
+    file_policy = FileAccessPolicy.from_settings(settings)
     # Fase F: GitTool/TestRunnerTool operan por defecto sobre el workspace
     # configurado (nunca `Path.cwd()` a ciegas — relevante sobre todo
     # empaquetado, donde el cwd real puede no ser el proyecto del usuario).
     # `event_bus` es opcional (None en modo CLI/voz y en automatizaciones —
     # ahí `git.commit_created`/`test.finished` simplemente no se publican,
     # igual que ya pasa con el resto de los hooks opcionales del proyecto).
+    # opencode manager (Fase 13): trabajador autónomo. `opencode_manager`
+    # opcional (mismo patrón que `knowledge`): `_run_gui` construye UNA
+    # instancia con `event_bus=bus` y la pasa acá Y a `JarvisWindow`, para
+    # que la tool de chat y el panel de la GUI compartan la misma bandeja
+    # de procesos reales — sin esto, "Detener" desde la GUI no encontraba
+    # el `Popen` que arrancó una sesión pedida por chat, y viceversa.
+    from app.opencode.manager import OpenCodeManager
+    oc_manager = opencode_manager or OpenCodeManager(event_bus=event_bus)
     tools = build_tool_registry(
         vault,
         include_blocked=settings.enable_blocked_tools,
@@ -227,6 +236,7 @@ def _build_jarvis_core(
         knowledge=knowledge,
         google_credentials_path=settings.google_credentials_path,
         google_token_path=settings.google_token_path,
+        opencode_manager=oc_manager,
     )
     permissions = build_permission_manager(settings, confirmation=confirmation)
     # delegar_tarea (Fase 9) no vive en build_tool_registry(): a diferencia
@@ -410,12 +420,21 @@ def _run_gui(
     # Fase 6 (Personality): motor de personalidad con dials persistentes.
     from app.personality.engine import PersonalityEngine
     personality = PersonalityEngine(vault._vault_path)
+    # OpenCode (Fase 13): mismo patrón que `knowledge` — se construye ANTES
+    # que el core, con el mismo `bus`, para pasarle la MISMA instancia
+    # tanto a la tool de chat (`_build_jarvis_core`) como al panel de la GUI
+    # (`JarvisWindow`, más abajo). Dos managers separados significa dos
+    # bandejas de procesos separadas: "Detener" desde uno no vería el
+    # `Popen` que arrancó el otro.
+    from app.opencode.manager import OpenCodeManager
+    oc_manager = OpenCodeManager(event_bus=bus)
     core = _build_jarvis_core(
         settings, vault, confirmation=confirmation, event_bus=bus, knowledge=knowledge,
         voice_status=lambda: stt is not None and tts is not None,
         gui_status=lambda: gui_holder["window"] is not None,
         current_task=lambda: gui_holder["window"].get_current_task() if gui_holder["window"] is not None else None,
         personality_prompt=personality.personality_prompt(),
+        opencode_manager=oc_manager,
     )
     summary = _build_settings_summary(settings, tool_count)
     engine = build_automation_engine(settings, vault, _automation_core_factory(settings, vault))
@@ -464,6 +483,7 @@ def _run_gui(
         global_hotkey=settings.global_hotkey,
         start_hidden=start_hidden,
         knowledge=knowledge,
+        opencode_manager=oc_manager,
     )
     gui_holder["window"] = window
 
@@ -552,7 +572,7 @@ def main() -> None:
     # +2: delegar_tarea (Fase 9) y analizar_pantalla (Fase 11), que se
     # agregan en _build_jarvis_core() y no forman parte de
     # build_tool_registry() — ver los comentarios ahí.
-    file_policy = FileAccessPolicy((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
+    file_policy = FileAccessPolicy.from_settings(settings)
     # El conteo tiene que incluir las tools de conocimiento (Fase 2), o el
     # banner de arranque reportaría menos tools de las que el LLM realmente
     # recibe — un número honesto o ninguno.
