@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import ClassVar
 from typing import Callable
 
 import edge_tts
@@ -41,12 +42,18 @@ class EdgeTTSProvider(TextToSpeechProvider):
     del cronograma de palabras que el propio servicio ya informa.
     """
 
+    # Audios MCI abiertos por `_play`. A nivel de clase porque `_play` es
+    # estático (así lo usan los tests y los hilos de `to_thread`): antes el
+    # alias quedaba en una variable local, `stop()` nunca lo veía y el botón
+    # de parar no cortaba la voz de Edge. JARVIS reproduce una sola voz a la
+    # vez, así que parar "los activos" es parar el actual.
+    _active_aliases: ClassVar[set[str]] = set()
+    _aliases_lock: ClassVar[threading.Lock] = threading.Lock()
+
     def __init__(self, voice: str = DEFAULT_VOICE, rate: str = "+0%") -> None:
         self._voice = voice
         self._rate = rate
         self._stop_event = threading.Event()
-        self._current_alias: str | None = None
-        self._lock = threading.Lock()
 
     async def speak(self, text: str, on_word: Callable[[str], None] | None = None) -> None:
         text = text.strip()
@@ -65,9 +72,10 @@ class EdgeTTSProvider(TextToSpeechProvider):
         cortar el audio inmediatamente, y senala el evento de stop para
         que el loop de on_word también se detenga."""
         self._stop_event.set()
-        with self._lock:
-            alias = self._current_alias
-        if alias:
+        with self._aliases_lock:
+            aliases = sorted(self._active_aliases)
+            self._active_aliases.clear()
+        for alias in aliases:
             try:
                 winmm = ctypes.windll.winmm
                 winmm.mciSendStringW(f"stop {alias}", None, 0, None)
@@ -108,6 +116,8 @@ class EdgeTTSProvider(TextToSpeechProvider):
         alias = f"jarvis_{uuid.uuid4().hex[:8]}"
         winmm = ctypes.windll.winmm
         winmm.mciSendStringW(f'open "{ruta}" type mpegvideo alias {alias}', None, 0, None)
+        with EdgeTTSProvider._aliases_lock:
+            EdgeTTSProvider._active_aliases.add(alias)
         try:
             if not boundaries or on_word is None:
                 winmm.mciSendStringW(f"play {alias} wait", None, 0, None)
@@ -119,6 +129,8 @@ class EdgeTTSProvider(TextToSpeechProvider):
             start = time.monotonic()
             winmm.mciSendStringW(f"play {alias}", None, 0, None)
             for offset, _duration, word in boundaries:
+                if alias not in EdgeTTSProvider._active_aliases:
+                    return  # stop(): no seguir animando palabras de un audio cortado
                 delay = (start + offset) - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
@@ -135,4 +147,6 @@ class EdgeTTSProvider(TextToSpeechProvider):
             if remaining > 0:
                 time.sleep(remaining)
         finally:
+            with EdgeTTSProvider._aliases_lock:
+                EdgeTTSProvider._active_aliases.discard(alias)
             winmm.mciSendStringW(f"close {alias}", None, 0, None)
