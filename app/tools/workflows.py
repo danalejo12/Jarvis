@@ -4,11 +4,10 @@ import asyncio
 from typing import Any, Callable
 
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
-from app.memory.vault import ObsidianVault
+from app.workflows.storage import WorkflowStore
 from app.workflows.history import WorkflowHistory
 from app.workflows.models import DSL_HELP, WorkflowDefinitionError, parse_workflow
 from app.workflows.runner import WorkflowRunner, running_workflow, summarize
-from app.workflows.storage import get_workflow, list_workflows, save_workflow
 
 
 class CreateWorkflowTool(Tool):
@@ -34,8 +33,8 @@ class CreateWorkflowTool(Tool):
         "required": ["yaml"],
     }
 
-    def __init__(self, vault: ObsidianVault, available_tools: Callable[[], list[str]]) -> None:
-        self._vault = vault
+    def __init__(self, store: WorkflowStore, available_tools: Callable[[], list[str]]) -> None:
+        self._store = store
         self._available_tools = available_tools
 
     def confirmation_details(self, parameters: dict[str, Any]) -> str:
@@ -55,7 +54,7 @@ class CreateWorkflowTool(Tool):
                 error=f"Workflow inválido: tools inexistentes: {', '.join(desconocidas)}.",
             )
 
-        await asyncio.to_thread(save_workflow, self._vault, workflow)
+        await asyncio.to_thread(self._store.save, workflow)
         programado = f", programado ({workflow.trigger})" if workflow.trigger else ""
         return ToolResult(
             success=True,
@@ -69,11 +68,11 @@ class ListWorkflowsTool(Tool):
     risk_level = RiskLevel.SAFE
     input_schema = {"type": "object", "properties": {}}
 
-    def __init__(self, vault: ObsidianVault) -> None:
-        self._vault = vault
+    def __init__(self, store: WorkflowStore) -> None:
+        self._store = store
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        workflows = await asyncio.to_thread(list_workflows, self._vault)
+        workflows = await asyncio.to_thread(self._store.list)
         if not workflows:
             return ToolResult(success=True, output="No hay workflows guardados.")
         lineas = []
@@ -108,8 +107,8 @@ class RunWorkflowTool(Tool):
         "required": ["nombre"],
     }
 
-    def __init__(self, vault: ObsidianVault, runner_factory: Callable[[], WorkflowRunner]) -> None:
-        self._vault = vault
+    def __init__(self, store: WorkflowStore, runner_factory: Callable[[], WorkflowRunner]) -> None:
+        self._store = store
         self._runner_factory = runner_factory
 
     async def execute(self, **kwargs: Any) -> ToolResult:
@@ -119,7 +118,7 @@ class RunWorkflowTool(Tool):
                 success=False,
                 error=f"No se puede lanzar un workflow desde dentro de otro (en curso: '{en_curso}').",
             )
-        workflow = await asyncio.to_thread(get_workflow, self._vault, kwargs["nombre"])
+        workflow = await asyncio.to_thread(self._store.get, kwargs["nombre"])
         if workflow is None:
             return ToolResult(success=False, error=f"No existe el workflow '{kwargs['nombre']}'.")
         if not workflow.enabled:

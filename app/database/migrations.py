@@ -160,12 +160,28 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs (workflow, started_at);
 """
 
+# Definiciones de workflows. Viven acá y no como notas del vault a
+# propósito: el vault lo pueden escribir otras tools (guardar_nota,
+# escribir_archivo) y un workflow programado corre solo — tiene que haber
+# pasado por `crear_workflow` (validación + confirmación), no aparecer
+# porque alguien dejó un bloque YAML en una nota. `name_key` = nombre en
+# minúsculas: dos workflows no pueden llamarse igual cambiando mayúsculas.
+_M5_WORKFLOW_DEFINITIONS = """
+CREATE TABLE IF NOT EXISTS workflow_definitions (
+    name_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
 #: Orden de aplicación. Agregar siempre al final, nunca renumerar.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline_audit_and_conversations", _M1_BASELINE),
     Migration(2, "knowledge_graph", _M2_KNOWLEDGE_GRAPH),
     Migration(3, "documents_and_chunks", _M3_DOCUMENTS_AND_CHUNKS),
     Migration(4, "workflow_runs", _M4_WORKFLOW_RUNS),
+    Migration(5, "workflow_definitions", _M5_WORKFLOW_DEFINITIONS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

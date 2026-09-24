@@ -21,7 +21,6 @@ CATEGORIES = (
     "Sistema",
     "Tareas",
     "Usuario",
-    "Workflows",
 )
 
 # Categorías que se cargan automáticamente como contexto al arrancar

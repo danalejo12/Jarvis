@@ -226,9 +226,13 @@ class ReadUITool(Tool):
     control. Solo lectura: no hace clic ni escribe nada. Es la base para que
     un agente sepa dónde actuar sin adivinar por píxeles.
 
-    Riesgo LOW (no toca nada), pero los nombres de los controles pueden
-    incluir contenido de la app (asuntos de correo, etc.), así que pasan
-    por el filtro de secretos igual que el OCR.
+    Riesgo MEDIUM aunque no toca nada: los nombres de los controles son
+    contenido de la app (asuntos de correo, chats, datos bancarios). Con
+    LOW, un modelo manipulado por prompt injection podría leer cualquier
+    ventana sin que el usuario lo vea y sacar el texto por una tool de red
+    SAFE; con MEDIUM lo confirma el usuario y, en ejecuciones programadas
+    (AutoDeny), se rechaza solo. Mismo nivel que `analizar_pantalla`. El
+    filtro de secretos queda como defensa extra, no como control principal.
     """
 
     name = "leer_interfaz"
@@ -239,7 +243,10 @@ class ReadUITool(Tool):
         "opciones ofrece una aplicación o dónde está un botón. Las apps web o "
         "Electron exponen pocos controles: para esas, usa leer_texto."
     )
-    risk_level = RiskLevel.LOW
+    risk_level = RiskLevel.MEDIUM
+
+    def confirmation_details(self, parameters: dict[str, Any]) -> str:
+        return f"Se van a leer los controles y textos de: {parameters.get('titulo') or 'la ventana activa'}"
     input_schema = {
         "type": "object",
         "properties": {

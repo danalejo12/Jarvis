@@ -43,6 +43,7 @@ from app.vision.ui_actions import UIController
 from app.workflows.history import WorkflowHistory
 from app.workflows.runner import WorkflowRunner
 from app.workflows.scheduler import WorkflowScheduler
+from app.workflows.storage import WorkflowStore
 
 log = get_logger("main")
 
@@ -304,6 +305,7 @@ def _build_jarvis_core(
     # riesgo le preguntan al usuario presente). Las ejecuciones programadas
     # usan otro runner con AutoDeny (ver `_workflow_scheduler`).
     workflow_history = WorkflowHistory(settings.database_path)
+    workflow_store = WorkflowStore(settings.database_path)
     session_confirmation = confirmation or ConsoleConfirmationProvider()
 
     def _manual_runner() -> WorkflowRunner:
@@ -318,9 +320,9 @@ def _build_jarvis_core(
         )
 
     workflow_tools = (
-        CreateWorkflowTool(vault, available_tools=lambda: list(tools.keys())),
-        ListWorkflowsTool(vault),
-        RunWorkflowTool(vault, runner_factory=_manual_runner),
+        CreateWorkflowTool(workflow_store, available_tools=lambda: list(tools.keys())),
+        ListWorkflowsTool(workflow_store),
+        RunWorkflowTool(workflow_store, runner_factory=_manual_runner),
         WorkflowHistoryTool(workflow_history),
     )
     tools = {**tools, **{t.name: t for t in workflow_tools}}
@@ -351,7 +353,7 @@ def _workflow_scheduler(settings: Settings, vault: ObsidianVault) -> WorkflowSch
         timezone=settings.timezone,
     )
     return WorkflowScheduler(
-        vault, runner, history,
+        WorkflowStore(settings.database_path), runner, history,
         timezone=settings.timezone,
         run_on_first_check=settings.automation_run_on_first_check,
     )

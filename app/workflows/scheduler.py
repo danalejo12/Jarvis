@@ -7,10 +7,9 @@ from zoneinfo import ZoneInfo
 
 from app.automation.triggers import is_due
 from app.core.logging_setup import get_logger
-from app.memory.vault import ObsidianVault
 from app.workflows.history import WorkflowHistory, WorkflowRun
 from app.workflows.runner import WorkflowRunner
-from app.workflows.storage import list_workflows
+from app.workflows.storage import WorkflowStore
 
 log = get_logger("workflows")
 
@@ -31,7 +30,7 @@ class WorkflowScheduler:
 
     def __init__(
         self,
-        vault: ObsidianVault,
+        store: WorkflowStore,
         runner: WorkflowRunner,
         history: WorkflowHistory,
         *,
@@ -39,7 +38,7 @@ class WorkflowScheduler:
         run_on_first_check: bool = True,
         on_result: Callable[[WorkflowRun], Awaitable[None]] | None = None,
     ) -> None:
-        self._vault = vault
+        self._store = store
         self._runner = runner
         self._history = history
         self._timezone = ZoneInfo(timezone)
@@ -48,7 +47,7 @@ class WorkflowScheduler:
 
     async def check_once(self, now: datetime | None = None) -> None:
         now = now or datetime.now(self._timezone)
-        for workflow in await asyncio.to_thread(list_workflows, self._vault):
+        for workflow in await asyncio.to_thread(self._store.list):
             if not workflow.enabled or workflow.trigger is None:
                 continue
             last_run = await asyncio.to_thread(self._history.last_scheduled_start, workflow.name)

@@ -882,16 +882,16 @@ async def test_toggle_automation_without_the_tool_reports_unavailable(tmp_path):
     assert "no está disponible" in resultado
 
 
-def test_get_workflows_lists_vault_workflows_with_last_run(tmp_path):
+def test_get_workflows_lists_stored_workflows_with_last_run(tmp_path):
     from app.memory.vault import ObsidianVault
     from app.workflows.history import WorkflowHistory, WorkflowRun
     from app.workflows.models import parse_workflow
-    from app.workflows.storage import save_workflow
+    from app.workflows.storage import WorkflowStore
 
     vault = ObsidianVault(tmp_path / "vault")
     settings = _settings_with_log_dir(tmp_path)
-    save_workflow(vault, parse_workflow("nombre: Diario\ntrigger: daily@08:00\npasos:\n  - {id: a, prompt: x}\n"))
-    save_workflow(vault, parse_workflow("nombre: Nuevo\npasos:\n  - {id: a, prompt: x}\n  - {id: b, prompt: y}\n"))
+    WorkflowStore(settings.database_path).save(parse_workflow("nombre: Diario\ntrigger: daily@08:00\npasos:\n  - {id: a, prompt: x}\n"))
+    WorkflowStore(settings.database_path).save(parse_workflow("nombre: Nuevo\npasos:\n  - {id: a, prompt: x}\n  - {id: b, prompt: y}\n"))
     WorkflowHistory(settings.database_path).save(
         WorkflowRun(run_id="r1", workflow="Diario", trigger="programado", status="success",
                     started_at="2026-09-24T08:00:00")

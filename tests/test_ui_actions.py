@@ -79,7 +79,7 @@ _AFTER = WindowSnapshot(title="Diálogo", elements=[], truncated=False)
 def _controller(monkeypatch, controls: list[_Control]) -> UIController:
     monkeypatch.setattr(ui_actions, "_SETTLE_SECONDS", 0)
     controller = UIController()
-    controller._find_window = lambda title: _Window(controls)  # type: ignore[method-assign]
+    controller._find_unique_window = lambda title: _Window(controls)  # type: ignore[method-assign]
     controller._inspect_sync = lambda title: _AFTER  # type: ignore[method-assign]
     return controller
 
@@ -88,7 +88,7 @@ async def test_click_prefers_invoke_and_observes_the_active_window(monkeypatch):
     guardar = _Control("Guardar")
     controller = _controller(monkeypatch, [_Control("Guardar como"), guardar])
 
-    resultado = await controller.act("click", "guardar")
+    resultado = await controller.act("click", "guardar", window="App")
 
     assert guardar.calls == [("invoke",)]  # el exacto gana al parcial
     assert resultado.after is _AFTER
@@ -98,7 +98,7 @@ async def test_click_prefers_invoke_and_observes_the_active_window(monkeypatch):
 async def test_click_falls_back_to_real_mouse_when_invoke_unsupported(monkeypatch):
     item = _Control("Pantalla", control_type="ListItem", supports_invoke=False)
 
-    await _controller(monkeypatch, [item]).act("click", "Pantalla")
+    await _controller(monkeypatch, [item]).act("click", "Pantalla", window="App")
 
     assert item.calls == [("click_input",)]
 
@@ -108,8 +108,8 @@ async def test_write_uses_value_pattern_or_escaped_keystrokes(monkeypatch):
     otro = _Control("Nota", control_type="Document")
     controller = _controller(monkeypatch, [campo, otro])
 
-    await controller.act("escribir", "Buscar", text="hola")
-    await controller.act("escribir", "Nota", text="a+b {x}")
+    await controller.act("escribir", "Buscar", window="App", text="hola")
+    await controller.act("escribir", "Nota", window="App", text="a+b {x}")
 
     assert campo.calls == [("set_edit_text", "hola")]
     assert otro.calls == [("set_focus",), ("type_keys", "a{+}b {{}x{}}")]
@@ -120,8 +120,8 @@ async def test_select_and_toggle(monkeypatch):
     check = _Control("Activar", control_type="CheckBox")
     controller = _controller(monkeypatch, [tab, check])
 
-    await controller.act("seleccionar", "General")
-    await controller.act("alternar", "Activar")
+    await controller.act("seleccionar", "General", window="App")
+    await controller.act("alternar", "Activar", window="App")
 
     assert tab.calls == [("select",)]
     assert check.calls == [("toggle",)]
@@ -133,8 +133,8 @@ async def test_type_filter_disambiguates(monkeypatch):
     controller = _controller(monkeypatch, [boton, campo])
 
     with pytest.raises(UIActionError, match="coincide con 2 controles"):
-        await controller.act("click", "Buscar")
-    await controller.act("click", "Buscar", control_type="button")
+        await controller.act("click", "Buscar", window="App")
+    await controller.act("click", "Buscar", window="App", control_type="button")
 
     assert boton.calls == [("invoke",)]
 
@@ -143,15 +143,15 @@ async def test_type_filter_disambiguates(monkeypatch):
     ("controls", "action", "kwargs", "error"),
     [
         ([], "click", {}, "No hay ningún control"),
-        ([_Control("Clave", control_type="Edit", password=True, is_edit=True)], "escribir", {"text": "x"}, "contraseña"),
-        ([_Control("Clave", enabled=False)], "click", {}, "deshabilitado"),
-        ([_Control("Clave")], "borrar", {}, "Acción desconocida"),
-        ([_Control("Clave")], "escribir", {}, "necesita 'texto'"),
+        ([_Control("Aceptar", control_type="Edit", password=True, is_edit=True)], "escribir", {"text": "x"}, "contraseña"),
+        ([_Control("Aceptar", enabled=False)], "click", {}, "deshabilitado"),
+        ([_Control("Aceptar")], "borrar", {}, "Acción desconocida"),
+        ([_Control("Aceptar")], "escribir", {}, "necesita 'texto'"),
     ],
 )
 async def test_act_refuses_unsafe_or_ambiguous_requests(monkeypatch, controls, action, kwargs, error):
     with pytest.raises(UIActionError, match=error):
-        await _controller(monkeypatch, controls).act(action, "Clave", **kwargs)
+        await _controller(monkeypatch, controls).act(action, "Aceptar", window="App", **kwargs)
     assert all(c.calls == [] for c in controls)
 
 
@@ -161,7 +161,7 @@ async def test_act_wraps_automation_errors(monkeypatch):
             raise RuntimeError("COM error")
 
     with pytest.raises(UIActionError, match="No se pudo hacer 'seleccionar'.*COM error"):
-        await _controller(monkeypatch, [_Roto("X")]).act("seleccionar", "X")
+        await _controller(monkeypatch, [_Roto("X")]).act("seleccionar", "X", window="App")
 
 
 class _FakeController:
@@ -204,7 +204,7 @@ async def test_tool_returns_the_observation_after_acting():
     )
     controller = _FakeController(outcome)
 
-    resultado = await UIActionTool(controller=controller).execute(accion="click", control="Guardar", ventana="")
+    resultado = await UIActionTool(controller=controller).execute(accion="click", control="Guardar", ventana="Bloc de notas")
 
     assert resultado.success
     assert resultado.output.splitlines() == [
@@ -213,7 +213,7 @@ async def test_tool_returns_the_observation_after_acting():
         "Ventana activa: Guardar como",
         "[Button] Nombre",
     ]
-    assert controller.calls == [("click", "Guardar", None, None, None)]
+    assert controller.calls == [("click", "Guardar", "Bloc de notas", None, None)]
 
 
 async def test_tool_hides_secrets_in_the_observation_but_reports_success():
@@ -235,3 +235,65 @@ async def test_tool_reports_errors():
 
     assert not resultado.success
     assert "contraseña" in resultado.error
+
+
+# --- hardening (revisión de seguridad) -------------------------------------------
+
+
+async def test_act_requires_an_explicit_window(monkeypatch):
+    # Sin ventana, "la activa" al actuar sería la de JARVIS (el usuario acaba
+    # de hacer clic en Autorizar), no la que aprobó.
+    with pytest.raises(UIActionError, match="Indica la ventana"):
+        await _controller(monkeypatch, [_Control("Aceptar")]).act("click", "Aceptar", window="  ")
+
+
+async def test_act_only_acts_on_exact_names_and_suggests_partials(monkeypatch):
+    parecido = _Control("Guardar como")
+
+    with pytest.raises(UIActionError, match="exactamente 'Guardar'.*Parecidos: \[Button\] 'Guardar como'"):
+        await _controller(monkeypatch, [parecido]).act("click", "Guardar", window="App")
+    assert parecido.calls == []
+
+
+@pytest.mark.parametrize("nombre", ["Contraseña", "Password", "PIN", "Clave de acceso", "CVV"])
+async def test_act_refuses_fields_that_look_like_passwords_by_name(monkeypatch, nombre):
+    campo = _Control(nombre, control_type="Edit", is_edit=True)
+
+    with pytest.raises(UIActionError, match="contraseña"):
+        await _controller(monkeypatch, [campo]).act("escribir", nombre, window="App", text="1234")
+    assert campo.calls == []
+
+
+async def test_password_check_fails_closed_when_uia_cannot_tell(monkeypatch):
+    campo = _Control("Código", control_type="Edit", is_edit=True)
+
+    class _Roto(_Info):
+        @property
+        def element(self):
+            raise RuntimeError("COM no disponible")
+
+    campo.element_info = _Roto("Código", "Edit")
+
+    with pytest.raises(UIActionError, match="contraseña"):
+        await _controller(monkeypatch, [campo]).act("escribir", "Código", window="App", text="x")
+
+
+class _NamedWindow:
+    def __init__(self, title: str) -> None:
+        self._title = title
+
+    def window_text(self) -> str:
+        return self._title
+
+
+def test_find_unique_window_prefers_exact_and_refuses_ambiguous_titles(monkeypatch):
+    ventanas = [_NamedWindow("Bloc de notas"), _NamedWindow("notas.txt - Bloc de notas"), _NamedWindow("Correo")]
+    monkeypatch.setattr(UIController, "_list_windows", staticmethod(lambda: ventanas))
+    controller = UIController()
+
+    assert controller._find_unique_window("bloc de notas") is ventanas[0]
+    assert controller._find_unique_window("Correo") is ventanas[2]
+    with pytest.raises(UIActionError, match="coincide con 2 ventanas"):
+        controller._find_unique_window("notas")
+    with pytest.raises(UIActionError, match="ninguna ventana"):
+        controller._find_unique_window("Banco")

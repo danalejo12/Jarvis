@@ -302,8 +302,11 @@ pasos que JARVIS ejecuta en orden, pasando el resultado de cada paso al
 siguiente. El orden y las condiciones los decide el workflow, no el LLM.
 Descríbele el proceso ("todos los días a las 9 busca mis correos sin leer,
 resúmelos y, si te lo apruebo, guarda el resumen en una nota") y JARVIS
-escribe el YAML con `crear_workflow`. Se guarda en `Workflows/` dentro del
-vault, editable desde Obsidian:
+escribe el YAML con `crear_workflow`, que lo valida y te pide confirmación.
+Se guarda en la base de datos de JARVIS, no en el vault: un workflow
+programado corre solo, así que tiene que haber pasado por `crear_workflow`,
+no aparecer porque una nota trae un bloque YAML. Para cambiar uno, pídele a
+JARVIS que lo reemplace. Ejemplo:
 
 ```yaml
 nombre: Resumen de correo
@@ -335,8 +338,12 @@ Seguridad: cada paso `tool` pasa por los mismos permisos que en el chat (una
 tool de riesgo pide confirmación). Un workflow programado corre sin nadie
 presente, así que las aprobaciones y las tools de riesgo medio o alto se
 rechazan solas y el workflow se detiene; nunca sigue a ciegas. Un workflow no
-puede lanzar otro. Cada ejecución queda en la tabla `workflow_runs`, con el
-resultado de cada paso.
+puede lanzar otro. En una aprobación, el texto que escribiste en el workflow
+aparece separado de los datos que vienen de pasos anteriores (un correo, una
+web), marcados como no confiables. Límites: 30 minutos por ejecución, como
+mucho una ejecución programada cada 5 minutos, y plantillas sin bloques
+`{% %}` ni operaciones que puedan colgar a JARVIS. Cada ejecución queda en la
+tabla `workflow_runs`, con el resultado de cada paso.
 
 ## Agentes especializados
 
@@ -435,12 +442,16 @@ Visión local, extra opcional: `pip install -e ".[vision]"`.
   texto. Lee de la pantalla, o de la cámara si está activada.
 - `leer_interfaz`: lee botones, campos y menús de una ventana con sus
   coordenadas, vía UI Automation de Windows
-  ([pywinauto](https://github.com/pywinauto/pywinauto)). Solo lectura. Las
-  apps Electron/web exponen pocos controles; para esas, usa `leer_texto`.
+  ([pywinauto](https://github.com/pywinauto/pywinauto)). Solo lectura, pero
+  pide confirmación (riesgo medio): lo que muestra una ventana puede ser
+  privado. Las apps Electron/web exponen pocos controles; para esas, usa
+  `leer_texto`.
 - `accion_interfaz`: clic, escribir, seleccionar o alternar un control por su
-  nombre, y devuelve cómo quedó la ventana después. Riesgo alto: siempre pide
-  confirmación con la ventana, el control y el texto exactos. Si el nombre es
-  ambiguo no adivina (lista los candidatos) y nunca toca campos de contraseña.
+  nombre exacto en una ventana indicada por título, y devuelve cómo quedó la
+  ventana después. Riesgo alto: siempre pide confirmación con la ventana, el
+  control y el texto exactos. Si el título o el nombre coinciden con más de
+  uno, no adivina: lista los candidatos. Nunca toca campos de contraseña,
+  PIN o clave (y si no puede comprobarlo, los trata como tales).
 - `analizar_camara`: foto con la webcam (OpenCV) analizada por el modelo con
   visión. Desactivada por defecto (`CAMERA_ENABLED=false`); aun activada,
   cada foto pide confirmación. La cámara se apaga apenas toma la foto.

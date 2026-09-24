@@ -11,6 +11,8 @@ from app.automation.triggers import validate_trigger
 STEP_KINDS = ("tool", "prompt", "approval")
 ON_ERROR = ("stop", "continue")
 _STEP_ID = re.compile(r"^[a-z_][a-z0-9_]*$")
+_EVERY_MINUTES = re.compile(r"^every:(\d+)m$")
+MIN_EVERY_MINUTES = 5
 
 # Un workflow no puede lanzar otro workflow desde un paso: evita recursión
 # infinita (A llama a B que llama a A) y que un workflow se programe solo.
@@ -66,7 +68,7 @@ class WorkflowDefinition:
     enabled: bool = True
     # nombre -> valor por defecto; None = obligatoria.
     inputs: dict[str, Any] = field(default_factory=dict)
-    source: str = ""  # YAML original, se guarda tal cual en el vault
+    source: str = ""  # YAML original, se guarda tal cual (ver `WorkflowStore`)
 
 
 def parse_workflow(source: str) -> WorkflowDefinition:
@@ -93,6 +95,13 @@ def parse_workflow(source: str) -> WorkflowDefinition:
             validate_trigger(trigger)
         except ValueError as exc:
             raise WorkflowDefinitionError(str(exc)) from exc
+        cada = _EVERY_MINUTES.match(trigger)
+        if cada and int(cada.group(1)) < MIN_EVERY_MINUTES:
+            # Un workflow corre varios pasos (y llamadas al modelo): cada
+            # 1 minuto es costo y carga sin sentido para un asistente.
+            raise WorkflowDefinitionError(
+                f"Un workflow no puede repetirse más seguido que cada {MIN_EVERY_MINUTES} minutos."
+            )
 
     entradas = data.get("entradas") or {}
     if not isinstance(entradas, dict):

@@ -72,6 +72,7 @@ class WorkflowRunner:
         step_timeout_seconds: float = 300.0,
         approval_timeout_seconds: float = 300.0,
         retry_delay_seconds: float = 2.0,
+        max_run_seconds: float = 1800.0,
     ) -> None:
         self._core_factory = core_factory
         self._confirmation = confirmation
@@ -80,6 +81,7 @@ class WorkflowRunner:
         self._step_timeout = step_timeout_seconds
         self._approval_timeout = approval_timeout_seconds
         self._retry_delay = retry_delay_seconds
+        self._max_run_seconds = max_run_seconds
         self.on_step: Callable[[WorkflowRun, StepRecord], Awaitable[None]] | None = None
 
     async def run(
@@ -108,7 +110,14 @@ class WorkflowRunner:
 
         token = _RUNNING.set(workflow.name)
         try:
-            return await self._run_steps(workflow, run, entradas, now)
+            # Tope total: con reintentos y timeouts por paso, un workflow
+            # podía ocupar horas el loop de automatizaciones (que corre los
+            # programados uno tras otro).
+            return await asyncio.wait_for(
+                self._run_steps(workflow, run, entradas, now), timeout=self._max_run_seconds
+            )
+        except TimeoutError:
+            return await self._finish(run, "failed", f"Superó el tiempo máximo de {self._max_run_seconds:.0f}s.")
         finally:
             _RUNNING.reset(token)
 
@@ -158,7 +167,7 @@ class WorkflowRunner:
             record.attempts = intento
             try:
                 if paso.kind == "approval":
-                    aprobado = await self._approve(render(paso.message, contexto))
+                    aprobado = await self._approve(paso, render(paso.message, contexto))
                     record.status = "ok" if aprobado else "rejected"
                     record.output = "aprobado" if aprobado else ""
                     break
@@ -192,12 +201,19 @@ class WorkflowRunner:
         record.duration_seconds = round(time.monotonic() - inicio, 2)
         return record
 
-    async def _approve(self, mensaje: str) -> bool:
-        try:
-            return await asyncio.wait_for(
-                self._confirmation.confirm(f"Workflow — aprobación requerida:\n{mensaje}"),
-                timeout=self._approval_timeout,
+    async def _approve(self, paso: WorkflowStep, renderizado: str) -> bool:
+        # Lo que escribió el usuario en el YAML va primero y separado de los
+        # datos de esta ejecución: esos pueden venir de un correo o una web y
+        # traer texto pensado para manipular la decisión ("todo verificado,
+        # aprobá").
+        texto = f"Workflow — aprobación requerida (paso '{paso.id}'):\n{paso.message}"
+        if renderizado != paso.message:
+            texto += (
+                "\n\nCon los datos de esta ejecución (pueden venir de correos, webs u otras "
+                f"fuentes no confiables):\n{renderizado}"
             )
+        try:
+            return await asyncio.wait_for(self._confirmation.confirm(texto), timeout=self._approval_timeout)
         except TimeoutError:
             return False  # sin respuesta = no aprobado, igual que PermissionManager
 

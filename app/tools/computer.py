@@ -25,7 +25,7 @@ class UIActionTool(Tool):
     name = "accion_interfaz"
     description = (
         "Hace clic, escribe, selecciona o alterna un control de una ventana de Windows, "
-        "buscándolo por su nombre (el que muestra leer_interfaz), y devuelve cómo quedó la "
+        "buscándolo por su nombre EXACTO (el que muestra leer_interfaz), y devuelve cómo quedó la "
         "ventana activa después. Antes, usa leer_interfaz para conocer los nombres exactos; "
         "después, verifica en la observación devuelta que pasó lo esperado. No sirve para "
         "campos de contraseña."
@@ -38,7 +38,7 @@ class UIActionTool(Tool):
             "control": {"type": "string", "description": "Nombre del control, como lo muestra leer_interfaz."},
             "ventana": {
                 "type": "string",
-                "description": "Título completo o parcial de la ventana. Omitir para la ventana activa.",
+                "description": "Título de la ventana, como lo muestra leer_interfaz o listar_ventanas.",
             },
             "tipo": {
                 "type": "string",
@@ -46,7 +46,7 @@ class UIActionTool(Tool):
             },
             "texto": {"type": "string", "description": "Texto a escribir (solo para 'escribir')."},
         },
-        "required": ["accion", "control"],
+        "required": ["accion", "control", "ventana"],
     }
 
     def __init__(self, controller: UIController, scanner: SecretScanner | None = None) -> None:
@@ -58,7 +58,7 @@ class UIActionTool(Tool):
             f"Acción: {parameters.get('accion', '')}",
             f"Control: {parameters.get('control', '')}"
             + (f" ({parameters['tipo']})" if parameters.get("tipo") else ""),
-            f"Ventana: {parameters.get('ventana') or '(la ventana activa)'}",
+            f"Ventana: {parameters.get('ventana', '')}",
         ]
         if parameters.get("accion") == "escribir":
             lineas.append(f"Texto: {parameters.get('texto', '')}")
@@ -69,7 +69,7 @@ class UIActionTool(Tool):
             resultado = await self._controller.act(
                 kwargs["accion"],
                 kwargs["control"],
-                window=kwargs.get("ventana") or None,
+                window=kwargs.get("ventana") or "",
                 control_type=kwargs.get("tipo") or None,
                 text=kwargs.get("texto"),
             )

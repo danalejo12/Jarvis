@@ -131,7 +131,7 @@ async def test_read_ui_tool_lists_named_controls_with_centers():
         "(lista recortada: la ventana tiene más controles)",
     ]
     assert inspector.titles == ["Config"]
-    assert tool.risk_level == RiskLevel.LOW
+    assert tool.risk_level == RiskLevel.MEDIUM  # contenido de otras apps: siempre confirma
 
 
 async def test_read_ui_tool_uses_active_window_without_title():

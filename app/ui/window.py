@@ -53,7 +53,7 @@ from app.ui.hotkey import DEFAULT_COMBO, GlobalHotkeyListener
 from app.ui.tray import JarvisTray
 from app.voice.wake_word import is_greeting_only
 from app.workflows.history import WorkflowHistory
-from app.workflows.storage import list_workflows
+from app.workflows.storage import WorkflowStore
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -1206,12 +1206,12 @@ class JarvisWindow:
         return str(result.output) if result.success else str(result.error)
 
     def get_workflows(self) -> list[dict]:
-        if self._vault is None:
+        if self._settings is None:
             return []
-        history = WorkflowHistory(self._settings.database_path) if self._settings is not None else None
+        history = WorkflowHistory(self._settings.database_path)
         filas = []
-        for workflow in list_workflows(self._vault):
-            ultima = history.recent(workflow.name, limit=1) if history is not None else []
+        for workflow in WorkflowStore(self._settings.database_path).list():
+            ultima = history.recent(workflow.name, limit=1)
             filas.append(
                 {
                     "name": workflow.name,
