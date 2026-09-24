@@ -299,7 +299,8 @@ def _build_jarvis_core(
     def _manual_runner() -> WorkflowRunner:
         return WorkflowRunner(
             core_factory=lambda: _build_jarvis_core(
-                settings, vault, confirmation=session_confirmation, event_bus=event_bus, knowledge=knowledge
+                settings, vault, confirmation=session_confirmation, event_bus=event_bus,
+                knowledge=knowledge, opencode_manager=oc_manager,
             ),
             confirmation=session_confirmation,
             history=workflow_history,
