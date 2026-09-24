@@ -3,12 +3,35 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from app.agents.base import AgentResult, AgentStatus
+from app.agents.factory import build_agent_manager
 from app.agents.specs import AGENT_SPECS
 from app.ai.context import ConversationContext
 from app.ai.jarvis_core import JarvisCore
 from app.interfaces.llm_provider import LLMProvider
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
 from app.security.permissions import PermissionManager
+
+# Los agentes de PHASE 2 (implementados sobre `AgentRuntime` con tools
+# extendidas) se delegan vía `AgentManager`. El resto (`files`, `system`)
+# conserva el recorrido legacy por `JarvisCore.think` — su comportamiento
+# observable no cambia.
+_AGENTES_MANAGER = frozenset({"coding", "research"})
+
+
+def _resultado_a_toolresult(result: AgentResult) -> ToolResult:
+    """Traduce el resultado del `AgentManager` (evidencia incluida) a la
+    forma `{success, output, error}` que el resto de JARVIS espera."""
+    evidencia = "\n".join(f"- {e}" for e in result.evidence)
+    if result.status is AgentStatus.COMPLETED:
+        output = result.output
+        if evidencia:
+            output = f"{output}\nEvidencia:\n{evidencia}"
+        return ToolResult(success=True, output=output)
+    return ToolResult(
+        success=False,
+        error=result.error or f"El agente terminó en estado '{result.status.value}'.",
+    )
 
 
 def _agents_description() -> str:
@@ -73,6 +96,13 @@ class DelegateToAgentTool(Tool):
             return ToolResult(
                 success=False, error=f"Agente desconocido: '{agente}'. Disponibles: {disponibles}"
             )
+
+        if agente in _AGENTES_MANAGER:
+            manager = build_agent_manager(
+                self._provider, self._database_path, self._tools, self._permissions
+            )
+            resultado = await manager.execute(agente, tarea)
+            return _resultado_a_toolresult(resultado)
 
         tools_del_agente = {name: tool for name, tool in self._tools.items() if name in spec.tool_names}
         context = ConversationContext(self._database_path)
