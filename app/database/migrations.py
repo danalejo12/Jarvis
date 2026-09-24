@@ -141,11 +141,31 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_document ON knowledge_chunks (do
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_embedded ON knowledge_chunks (embedding_model);
 """
 
+# Historial de ejecuciones de workflows (`app/workflows/`). `steps` es JSON
+# con el resultado de cada paso; también de acá sale el `last_run` que usa
+# el scheduler (ejecuciones con trigger 'programado').
+_M4_WORKFLOW_RUNS = """
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    run_id TEXT PRIMARY KEY,
+    workflow TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    inputs TEXT NOT NULL DEFAULT '{}',
+    steps TEXT NOT NULL DEFAULT '[]',
+    error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs (workflow, started_at);
+"""
+
 #: Orden de aplicación. Agregar siempre al final, nunca renumerar.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline_audit_and_conversations", _M1_BASELINE),
     Migration(2, "knowledge_graph", _M2_KNOWLEDGE_GRAPH),
     Migration(3, "documents_and_chunks", _M3_DOCUMENTS_AND_CHUNKS),
+    Migration(4, "workflow_runs", _M4_WORKFLOW_RUNS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

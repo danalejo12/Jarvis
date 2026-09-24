@@ -26,15 +26,22 @@ from app.interfaces.tts_provider import TextToSpeechProvider
 from app.knowledge.services import KnowledgeServices, build_knowledge_services
 from app.memory.projects import ProjectMemory
 from app.memory.vault import ObsidianVault
-from app.security.confirmation import AutoDenyConfirmationProvider
+from app.security.confirmation import AutoDenyConfirmationProvider, ConsoleConfirmationProvider
 from app.security.factory import ConfirmationProvider, build_permission_manager
 from app.security.file_policy import FileAccessPolicy
 from app.tools.agents import DelegateToAgentTool
 from app.tools.introspection import JarvisStatusTool
 from app.tools.registry import build_tool_registry
-from app.tools.vision import ScreenAnalysisTool
+from app.tools.workflows import CreateWorkflowTool, ListWorkflowsTool, RunWorkflowTool, WorkflowHistoryTool
+from app.tools.vision import CameraAnalysisTool, ReadTextTool, ReadUITool, ScreenAnalysisTool
 from app.ui.provider_status import ALL_PROVIDER_IDS
+from app.vision.camera import CameraCapture
 from app.vision.capture import ScreenCapture
+from app.vision.ocr import LocalOCR
+from app.vision.ui_tree import UIInspector
+from app.workflows.history import WorkflowHistory
+from app.workflows.runner import WorkflowRunner
+from app.workflows.scheduler import WorkflowScheduler
 
 log = get_logger("main")
 
@@ -242,8 +249,23 @@ def _build_jarvis_core(
     # analizar_pantalla (Fase 11) tampoco vive en build_tool_registry() por
     # la misma razón que delegar_tarea: depende del provider (necesita un
     # proveedor con visión, vía el mismo ModelRouter), no solo del vault.
-    screen_analysis = ScreenAnalysisTool(screen_capture=ScreenCapture(), vision_provider=provider)
-    tools = {**tools, delegate.name: delegate, screen_analysis.name: screen_analysis}
+    screen_capture = ScreenCapture()
+    camera = CameraCapture(device_index=settings.camera_index) if settings.camera_enabled else None
+    screen_analysis = ScreenAnalysisTool(screen_capture=screen_capture, vision_provider=provider)
+    # leer_texto: OCR local (RapidOCR), la imagen no sale del equipo. El
+    # motor carga sus modelos recién en la primera lectura.
+    read_text = ReadTextTool(screen_capture=screen_capture, ocr=LocalOCR(), camera=camera)
+    read_ui = ReadUITool(inspector=UIInspector())
+    tools = {
+        **tools,
+        delegate.name: delegate,
+        screen_analysis.name: screen_analysis,
+        read_text.name: read_text,
+        read_ui.name: read_ui,
+    }
+    if camera is not None:
+        camera_analysis = CameraAnalysisTool(camera=camera, vision_provider=provider)
+        tools = {**tools, camera_analysis.name: camera_analysis}
     # estado_jarvis (Sprint de Reliability): `tool_names` se resuelve en
     # cada ejecución sobre el dict `tools` FINAL (cierre, no una copia) —
     # incluye esta misma tool y refleja habilitar/deshabilitar en vivo vía
@@ -257,6 +279,30 @@ def _build_jarvis_core(
         current_task=current_task,
     )
     tools = {**tools, status_tool.name: status_tool}
+    # Workflows: cada ejecución manual usa un core fresco con la MISMA
+    # confirmación de esta sesión (los pasos de aprobación y las tools de
+    # riesgo le preguntan al usuario presente). Las ejecuciones programadas
+    # usan otro runner con AutoDeny (ver `_workflow_scheduler`).
+    workflow_history = WorkflowHistory(settings.database_path)
+    session_confirmation = confirmation or ConsoleConfirmationProvider()
+
+    def _manual_runner() -> WorkflowRunner:
+        return WorkflowRunner(
+            core_factory=lambda: _build_jarvis_core(
+                settings, vault, confirmation=session_confirmation, event_bus=event_bus, knowledge=knowledge
+            ),
+            confirmation=session_confirmation,
+            history=workflow_history,
+            timezone=settings.timezone,
+        )
+
+    workflow_tools = (
+        CreateWorkflowTool(vault, available_tools=lambda: list(tools.keys())),
+        ListWorkflowsTool(vault),
+        RunWorkflowTool(vault, runner_factory=_manual_runner),
+        WorkflowHistoryTool(workflow_history),
+    )
+    tools = {**tools, **{t.name: t for t in workflow_tools}}
     return JarvisCore(
         provider, context, tools=tools, permission_manager=permissions,
         headroom_enabled=settings.headroom_enabled,
@@ -270,6 +316,24 @@ def _automation_core_factory(settings: Settings, vault: ObsidianVault) -> Callab
     autorizar nada, así que cualquier tool que lo requiera se niega sola en
     vez de bloquear el engine para siempre."""
     return lambda: _build_jarvis_core(settings, vault, confirmation=AutoDenyConfirmationProvider())
+
+
+def _workflow_scheduler(settings: Settings, vault: ObsidianVault) -> WorkflowScheduler:
+    """Workflows programados: mismo core aislado y AutoDeny que las
+    automatizaciones — sin nadie presente, un paso de aprobación o una tool
+    de riesgo se rechaza y el workflow se detiene, nunca sigue a ciegas."""
+    history = WorkflowHistory(settings.database_path)
+    runner = WorkflowRunner(
+        core_factory=_automation_core_factory(settings, vault),
+        confirmation=AutoDenyConfirmationProvider(),
+        history=history,
+        timezone=settings.timezone,
+    )
+    return WorkflowScheduler(
+        vault, runner, history,
+        timezone=settings.timezone,
+        run_on_first_check=settings.automation_run_on_first_check,
+    )
 
 
 def _agent_task_core_factory(
@@ -418,7 +482,10 @@ def _run_gui(
         personality_prompt=personality.personality_prompt(),
     )
     summary = _build_settings_summary(settings, tool_count)
-    engine = build_automation_engine(settings, vault, _automation_core_factory(settings, vault))
+    engine = build_automation_engine(
+        settings, vault, _automation_core_factory(settings, vault),
+        workflow_scheduler=_workflow_scheduler(settings, vault),
+    )
 
     runtime = AgentRuntime(_agent_task_core_factory(settings, vault, confirmation, bus), bus)
 
@@ -616,7 +683,10 @@ def main() -> None:
         return
 
     core = _build_jarvis_core(settings, vault)
-    engine = build_automation_engine(settings, vault, _automation_core_factory(settings, vault))
+    engine = build_automation_engine(
+        settings, vault, _automation_core_factory(settings, vault),
+        workflow_scheduler=_workflow_scheduler(settings, vault),
+    )
 
     if voice_mode:
         log.info("Iniciando modo voz (push-to-talk: '%s')", settings.push_to_talk_key)

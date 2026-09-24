@@ -11,6 +11,9 @@ from app.automation.storage import list_automations, save_automation
 from app.automation.triggers import is_due
 from app.core.logging_setup import get_logger
 from app.memory.vault import ObsidianVault
+from app.workflows.history import WorkflowRun
+from app.workflows.runner import summarize
+from app.workflows.scheduler import WorkflowScheduler
 
 log = get_logger("automation")
 
@@ -43,6 +46,7 @@ class AutomationEngine:
         on_result: Callable[[Automation, str], Awaitable[None]] | None = None,
         run_on_first_check: bool = True,
         timezone: str = "UTC",
+        workflow_scheduler: WorkflowScheduler | None = None,
     ) -> None:
         self._vault = vault
         self._core_factory = core_factory
@@ -55,6 +59,11 @@ class AutomationEngine:
         # comportamiento histórico salvo que se configure explícitamente).
         self._run_on_first_check = run_on_first_check
         self._timezone = ZoneInfo(timezone)
+        # Los workflows programados (`app/workflows/`) se revisan en el mismo
+        # ciclo: un solo loop en segundo plano, no dos compitiendo.
+        self._workflow_scheduler = workflow_scheduler
+        if workflow_scheduler is not None:
+            workflow_scheduler.on_result = self._notify_workflow_result
 
     async def run_forever(self) -> None:
         while True:
@@ -85,6 +94,20 @@ class AutomationEngine:
 
             if due:
                 await self._run(automation, now)
+
+        if self._workflow_scheduler is not None:
+            try:
+                await self._workflow_scheduler.check_once(now)
+            except Exception:  # noqa: BLE001 — un fallo de workflows no frena las automatizaciones
+                log.exception("Error revisando los workflows programados")
+
+    async def _notify_workflow_result(self, run: WorkflowRun) -> None:
+        """El resultado de un workflow programado sale por el mismo
+        `on_result` que las automatizaciones (notificación en la GUI, voz o
+        consola), así no hace falta cablear un canal nuevo en cada modo."""
+        if self.on_result is not None:
+            aviso = Automation(name=f"Workflow {run.workflow}", trigger="", prompt="")
+            await self.on_result(aviso, summarize(run))
 
     async def _run(self, automation: Automation, now: datetime) -> None:
         log.info("Ejecutando automatización '%s' (trigger: %s)", automation.name, automation.trigger)

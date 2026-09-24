@@ -281,6 +281,49 @@ medio o alto sin que haya alguien para autorizarla — como nadie está mirando
 la pantalla en ese momento, esas acciones quedan bloqueadas automáticamente
 (quedan igual registradas en `audit_log`).
 
+## Workflows
+
+Una automatización es un solo prompt; un **workflow** es una secuencia de
+pasos que JARVIS ejecuta en orden, pasando el resultado de cada paso al
+siguiente. El orden y las condiciones los decide el workflow, no el LLM.
+Descríbele el proceso ("todos los días a las 9 busca mis correos sin leer,
+resúmelos y, si te lo apruebo, guarda el resumen en una nota") y JARVIS
+escribe el YAML con `crear_workflow`. Se guarda en `Workflows/` dentro del
+vault, editable desde Obsidian:
+
+```yaml
+nombre: Resumen de correo
+trigger: daily@09:00            # opcional, mismo formato que las automatizaciones
+entradas:
+  limite: 10
+pasos:
+  - id: correos
+    tool: buscar_correo
+    args: {consulta: "is:unread", max_resultados: "{{ entradas.limite }}"}
+    reintentos: 2               # ante fallos transitorios (red, API)
+  - id: resumen
+    prompt: "Resume estos correos: {{ pasos.correos.output }}"
+    si: pasos.correos.success   # condición (expresión Jinja2)
+  - id: ok
+    aprobacion: "¿Guardo el resumen?"
+  - id: guardar
+    tool: guardar_nota
+    args: {categoria: Tareas, titulo: "Correo {{ ahora }}", contenido: "{{ pasos.resumen.output }}"}
+    si_falla: continue          # stop (default) o continue
+```
+
+Tres tipos de paso: `tool` (cualquier tool de JARVIS), `prompt` (un paso de
+IA) y `aprobacion` (se pausa hasta que apruebes). Las plantillas usan Jinja2
+en modo sandbox. Tools: `crear_workflow`, `listar_workflows`,
+`ejecutar_workflow`, `historial_workflows`.
+
+Seguridad: cada paso `tool` pasa por los mismos permisos que en el chat (una
+tool de riesgo pide confirmación). Un workflow programado corre sin nadie
+presente, así que las aprobaciones y las tools de riesgo medio o alto se
+rechazan solas y el workflow se detiene; nunca sigue a ciegas. Un workflow no
+puede lanzar otro. Cada ejecución queda en la tabla `workflow_runs`, con el
+resultado de cada paso.
+
 ## Agentes especializados
 
 JARVIS puede delegar una tarea a uno de estos cuatro agentes en vez de
@@ -338,6 +381,19 @@ capturar y enviar la pantalla — se está mandando una imagen completa de tu
 escritorio a un proveedor de IA externo. Si el análisis detecta algo que
 parece un secreto (una clave, un token), no se te muestra, igual que
 `leer_archivo`.
+
+Visión local, extra opcional: `pip install -e ".[vision]"`.
+
+- `leer_texto`: OCR local con [RapidOCR](https://github.com/RapidAI/RapidOCR)
+  (modelos PP-OCR en ONNX). La imagen no sale del equipo; solo vuelve el
+  texto. Lee de la pantalla, o de la cámara si está activada.
+- `leer_interfaz`: lee botones, campos y menús de una ventana con sus
+  coordenadas, vía UI Automation de Windows
+  ([pywinauto](https://github.com/pywinauto/pywinauto)). Solo lectura. Las
+  apps Electron/web exponen pocos controles; para esas, usa `leer_texto`.
+- `analizar_camara`: foto con la webcam (OpenCV) analizada por el modelo con
+  visión. Desactivada por defecto (`CAMERA_ENABLED=false`); aun activada,
+  cada foto pide confirmación. La cámara se apaga apenas toma la foto.
 
 ## Gmail y Calendar
 

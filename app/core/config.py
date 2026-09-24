@@ -109,6 +109,14 @@ class Settings:
     # abierto sin haberlo pedido explícitamente.
     voice_auto_listen: bool = False
 
+    # Cámara (visión): con esto en true se registra `analizar_camara`, que
+    # toma una foto con la webcam y la analiza con el modelo con visión.
+    # Default false: JARVIS no tiene acceso a la cámara salvo que lo pidas
+    # explícitamente, y aun activada cada foto pide confirmación (HIGH).
+    # Requiere: pip install -e ".[vision]"
+    camera_enabled: bool = False
+    camera_index: int = 0
+
     # Gmail + Google Calendar (opcional). `google_credentials_path` es el
     # OAuth client ID ("Desktop app") que se descarga de Google Cloud
     # Console — sin ese archivo, las tools de Gmail/Calendar informan
@@ -219,6 +227,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         memory_semantic_enabled=_parse_bool("MEMORY_SEMANTIC_ENABLED", False),
         active_project=os.getenv("ACTIVE_PROJECT", "").strip(),
         voice_auto_listen=_parse_bool("VOICE_AUTO_LISTEN", False),
+        camera_enabled=_parse_bool("CAMERA_ENABLED", False),
+        camera_index=int(os.getenv("CAMERA_INDEX", "0")),
         google_credentials_path=_resolve_path(os.getenv("GOOGLE_OAUTH_CREDENTIALS_PATH", "credentials.json")),
         google_token_path=_resolve_path(os.getenv("GOOGLE_OAUTH_TOKEN_PATH", "data/google_token.json")),
     )

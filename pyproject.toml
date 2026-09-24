@@ -59,6 +59,17 @@ google = [
     "google-auth-httplib2>=0.2",
     "google-auth-oauthlib>=1.2",
 ]
+# Visión local. Opcionales: sin ellas, `analizar_camara` y `leer_texto`
+# informan qué instalar. OpenCV abre la webcam (apagada por defecto,
+# CAMERA_ENABLED); RapidOCR (RapidAI/RapidOCR, PP-OCR en ONNX) lee texto
+# sin mandar la imagen a ninguna API. pywinauto lee botones/campos de las
+# ventanas vía UI Automation (`leer_interfaz`).
+vision = [
+    "opencv-python>=4.9",
+    "rapidocr>=3.0",
+    "onnxruntime>=1.18",
+    "pywinauto>=0.6.8; sys_platform == 'win32'",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
