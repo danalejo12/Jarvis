@@ -220,13 +220,22 @@ class WebServer:
     async def _ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=30, autoping=True)
         await ws.prepare(request)
-        await self._hub.handle_client(
-            ws,
-            on_chat=self._on_chat,
-            on_new_chat=self._on_new_chat,
-            on_connect=self._on_connect,
-            on_ping=self._started_at,
-        )
+        start = time.monotonic()
+        try:
+            await self._hub.handle_client(
+                ws,
+                on_chat=self._on_chat,
+                on_new_chat=self._on_new_chat,
+                on_connect=self._on_connect,
+                on_ping=self._started_at,
+            )
+        finally:
+            log.warning(
+                "WS cerrado tras %.0fs: close_code=%s closed=%s",
+                time.monotonic() - start,
+                ws.close_code,
+                ws.closed,
+            )
         return ws
 
     async def _on_connect(self) -> None:

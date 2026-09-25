@@ -53,6 +53,11 @@
 
   /* ---------------- conexión WebSocket ---------------- */
 
+  function diag(txt) {
+    const el = $("#reconnectDiag");
+    if (el) el.textContent = txt;
+  }
+
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const url = proto + "://" + location.host + "/ws";
@@ -60,6 +65,7 @@
 
     ws.onopen = () => {
       $("#connDot").classList.add("on");
+      diag("open " + new Date().toLocaleTimeString());
       $("#reconnectOverlay").hidden = true;
     };
 
@@ -69,15 +75,21 @@
       dispatch(msg);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       $("#connDot").classList.remove("on");
       setStatus("offline", "servidor desconectado");
+      const code = (e && e.code !== undefined) ? e.code : "?";
+      const clean = (e && e.wasClean === false) ? " anormal" : "";
+      diag("close(" + code + ")" + clean + (e && e.reason ? " " + e.reason : "") + " " + new Date().toLocaleTimeString());
       $("#reconnectOverlay").hidden = false;
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connect, 2000);
     };
 
-    ws.onerror = () => { ws.close(); };
+    ws.onerror = () => {
+      diag("error (" + ws.readyState + ") " + new Date().toLocaleTimeString());
+      ws.close();
+    };
   }
 
   function send(obj) {
