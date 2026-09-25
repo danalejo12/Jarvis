@@ -87,6 +87,21 @@ def _web_tools() -> tuple[Tool, ...]:
         return ()
 
 
+def _coworking_tools(policy: FileAccessPolicy, workspace: Path) -> tuple[Tool, ...]:
+    """Tools de coworking (Etapa 4 — Second Brain 5.0): generar documentos
+    (PDF/Word/Excel/HTML) e imágenes con IA. Requieren fpdf2, python-docx,
+    openpyxl — si no están instalados, tupla vacía (mismo patrón que
+    `_web_tools`/`_google_tools`)."""
+    try:
+        from app.tools.documents import GenerarDocumentoTool, GenerarImagenTool
+        return (
+            GenerarDocumentoTool(policy, workspace),
+            GenerarImagenTool(policy, workspace),
+        )
+    except ImportError:
+        return ()
+
+
 def _google_tools(credentials_path: Path, token_path: Path) -> tuple[Tool, ...]:
     """Tools de Gmail/Calendar. Solo disponibles si las librerías de Google
     están instaladas (`pip install -e ".[google]"`) — si no, tupla vacía,
@@ -160,6 +175,7 @@ def build_tool_registry(
         + _automation_tools(vault)
         + _web_tools()
         + _google_tools(google_creds, google_token)
+        + _coworking_tools(policy, workspace)
     )
 
     # opencode (Fase 13+): trabajador autónomo para ingeniería de software

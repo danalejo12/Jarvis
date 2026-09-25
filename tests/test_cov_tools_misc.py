@@ -392,8 +392,10 @@ def test_plugin_tool_es_tool():
 def test_registry_degrada_sin_web_ni_google(monkeypatch):
     monkeypatch.setitem(sys.modules, "app.tools.web_research", None)
     monkeypatch.setitem(sys.modules, "app.tools.calendar", None)
+    monkeypatch.setitem(sys.modules, "app.tools.documents", None)
     assert registry_module._web_tools() == ()
     assert registry_module._google_tools(Path("c"), Path("t")) == ()
+    assert registry_module._coworking_tools(FileAccessPolicy((Path.cwd(),)), Path.cwd()) == ()
 
 
 def test_registry_con_opencode_y_knowledge(tmp_path, monkeypatch):
@@ -410,6 +412,21 @@ def test_registry_con_opencode_y_knowledge(tmp_path, monkeypatch):
     assert "k_tool" in tools
     opencode = [n for n, t in tools.items() if type(t).__module__ == "app.tools.opencode_bridge"]
     assert len(opencode) == 4
+
+
+def test_registry_con_whatsapp(tmp_path):
+    tools = registry_module.build_tool_registry(
+        ObsidianVault(tmp_path / "v"),
+        file_policy=FileAccessPolicy((tmp_path,)),
+        whatsapp=object(),
+    )
+    whatsapp = [n for n, t in tools.items() if type(t).__module__ == "app.whatsapp.tools"]
+    assert whatsapp == [
+        "estado_whatsapp",
+        "vincular_whatsapp",
+        "enviar_mensaje_whatsapp",
+        "consultar_mensajes_whatsapp",
+    ]
 
 
 class _KTool(AskUserTool):
