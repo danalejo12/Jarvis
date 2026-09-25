@@ -31,6 +31,8 @@ from app.tools.system import SystemInfoTool
 from app.tools.terminal import RunCommandTool
 from app.tools.test_runner import TestRunnerTool
 from app.tools.windows import ListWindowsTool, WindowActionTool
+from app.whatsapp.service import WhatsAppBridgeService
+from app.whatsapp.tools import build_whatsapp_tools
 
 
 def _base_tools(file_policy: FileAccessPolicy, workspace_path: Path, event_bus: EventBus | None) -> tuple[Tool, ...]:
@@ -118,6 +120,7 @@ def build_tool_registry(
     google_credentials_path: Path | None = None,
     google_token_path: Path | None = None,
     opencode_manager: OpenCodeManager | None = None,
+    whatsapp: "WhatsAppBridgeService | None" = None,
 ) -> dict[str, Tool]:
     """Construye el registro de tools que `JarvisCore` expone al LLM.
 
@@ -167,6 +170,13 @@ def build_tool_registry(
             OpenCodeCancelTool(opencode_manager),
             OpenCodeLogTool(opencode_manager),
         )
+
+    # WhatsApp (Etapa 3 — Second Brain 5.0): puente real por Node/Baileys.
+    # `whatsapp=None` deja el registro idéntico al de antes (tests y caminos
+    # que no necesitan el puente). Las tools igual se degradan con mensajes
+    # claros si node/bridge.js no están disponibles.
+    if whatsapp is not None:
+        todas = todas + build_whatsapp_tools(whatsapp)
 
     # Second Brain (Fase 2): las tools de conocimiento solo existen si la
     # capa está construida. `knowledge=None` deja el registro exactamente

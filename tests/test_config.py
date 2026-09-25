@@ -37,6 +37,10 @@ _ENV_VARS = [
     "MINIMIZE_TO_TRAY",
     "GLOBAL_HOTKEY",
     "FULL_DISK_ACCESS",
+    "SERVER_HOST",
+    "SERVER_PORT",
+    "SERVER_AUTOSTART",
+    "WHATSAPP_BRIDGE_PORT",
 ]
 
 
@@ -69,6 +73,10 @@ def test_defaults_when_no_env(tmp_path, monkeypatch):
     assert settings.minimize_to_tray is True
     assert settings.global_hotkey == "<ctrl>+<alt>+j"
     assert settings.full_disk_access is False
+    assert settings.server_host == "127.0.0.1"
+    assert settings.server_port == 8642
+    assert settings.server_autostart is True
+    assert settings.whatsapp_bridge_port == 8650
 
 
 def test_env_file_overrides_defaults(tmp_path, monkeypatch):
@@ -83,7 +91,7 @@ def test_env_file_overrides_defaults(tmp_path, monkeypatch):
         "JARVIS_TIMEZONE=America/Bogota\nAUTOMATION_RUN_ON_FIRST_CHECK=true\n"
         "OLLAMA_ENABLED=true\nOLLAMA_MODEL=llama3.2\nOLLAMA_BASE_URL=http://localhost:9999/v1\n"
         "AI_COST_MODE=any\nMINIMIZE_TO_TRAY=false\nGLOBAL_HOTKEY=<ctrl>+<shift>+j\n"
-        "FULL_DISK_ACCESS=true\n",
+        "FULL_DISK_ACCESS=true\nSERVER_PORT=9999\nSERVER_AUTOSTART=false\nWHATSAPP_BRIDGE_PORT=9998\n",
         encoding="utf-8",
     )
 
@@ -107,6 +115,9 @@ def test_env_file_overrides_defaults(tmp_path, monkeypatch):
     assert settings.minimize_to_tray is False
     assert settings.global_hotkey == "<ctrl>+<shift>+j"
     assert settings.full_disk_access is True
+    assert settings.server_port == 9999
+    assert settings.server_autostart is False
+    assert settings.whatsapp_bridge_port == 9998
 
 
 def test_llm_provider_ollama_is_accepted(tmp_path, monkeypatch):

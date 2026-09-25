@@ -208,6 +208,7 @@ def _build_jarvis_core(
     knowledge: "KnowledgeServices | None" = None,
     personality_prompt: str = "",
     opencode_manager: "OpenCodeManager | None" = None,
+    whatsapp_service: "WhatsAppBridgeService | None" = None,
 ) -> JarvisCore:
     # Second Brain (Fases 1 y 2): una sola construcción de la capa de
     # conocimiento por core — grafo, vectores, ingestión, RAG y memoria de
@@ -238,6 +239,11 @@ def _build_jarvis_core(
     # el `Popen` que arrancó una sesión pedida por chat, y viceversa.
     from app.opencode.manager import OpenCodeManager
     oc_manager = opencode_manager or OpenCodeManager(event_bus=event_bus)
+    # WhatsApp (Etapa 3 — Second Brain 5.0): bridge real por Node/Baileys.
+    # Construir el service es barato (nada se lanza): el proceso de node
+    # arranca recién en la primera tool que lo pida (`ensure_running`).
+    from app.whatsapp.service import WhatsAppBridgeService
+    wa_service = whatsapp_service or WhatsAppBridgeService(port=settings.whatsapp_bridge_port)
     tools = build_tool_registry(
         vault,
         include_blocked=settings.enable_blocked_tools,
@@ -248,6 +254,7 @@ def _build_jarvis_core(
         google_credentials_path=settings.google_credentials_path,
         google_token_path=settings.google_token_path,
         opencode_manager=oc_manager,
+        whatsapp=wa_service,
     )
     permissions = build_permission_manager(settings, confirmation=confirmation)
     # delegar_tarea (Fase 9) no vive en build_tool_registry(): a diferencia
@@ -322,7 +329,7 @@ def _build_jarvis_core(
         return WorkflowRunner(
             core_factory=lambda: _build_jarvis_core(
                 settings, vault, confirmation=session_confirmation, event_bus=event_bus,
-                knowledge=knowledge, opencode_manager=oc_manager,
+                knowledge=knowledge, opencode_manager=oc_manager, whatsapp_service=wa_service,
             ),
             confirmation=session_confirmation,
             history=workflow_history,
@@ -522,6 +529,7 @@ def _run_gui(
         current_task=lambda: gui_holder["window"].get_current_task() if gui_holder["window"] is not None else None,
         personality_prompt=personality.personality_prompt(),
         opencode_manager=oc_manager,
+        whatsapp_service=wa_service,
     )
     summary = _build_settings_summary(settings, tool_count)
     engine = build_automation_engine(

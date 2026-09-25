@@ -1,0 +1,17 @@
+{
+  "name": "jarvis-whatsapp-bridge",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Puente WhatsApp real (Baileys) para JARVIS Second Brain 5.0 — Etapa 3.",
+  "main": "bridge.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node bridge.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.17.16",
+    "pino": "^9.5.0"
+  }
+}

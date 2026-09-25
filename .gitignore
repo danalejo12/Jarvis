@@ -55,3 +55,10 @@ _snapshot_audit.tar.gz
 /autonomous_sandbox/
 /level3_sandbox/
 /sandbox_test/
+
+# Entorno de Node y sesión de WhatsApp del bridge (Etapa 3 — Second Brain 5.0).
+# `auth/` contiene las credenciales de la sesión de WhatsApp Web (créditos de
+# acceso reales): nunca se versiona. El lockfile no aporta nada sin node_modules.
+whatsapp/node_modules/
+whatsapp/auth/
+whatsapp/package-lock.json

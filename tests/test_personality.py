@@ -245,3 +245,6 @@ def test_default_persona_is_friendly_respectful_and_knows_it_has_a_voice():
     assert "Amigable" in instrucciones and "Respetuoso" in instrucciones
     assert "Tienes voz" in instrucciones
     assert "Nunca digas que solo puedes comunicarte por texto" in instrucciones
+    # Etapa 3 (Second Brain 5.0): mismo patrón de conciencia de canal —
+    # JARVIS sabe que tiene WhatsApp y no se niega a usarlo.
+    assert "WhatsApp" in instrucciones

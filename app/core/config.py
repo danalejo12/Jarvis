@@ -157,6 +157,13 @@ class Settings:
     server_port: int = 8642
     server_autostart: bool = True
 
+    # WhatsApp (Etapa 3 — Second Brain 5.0): puerto local del bridge de
+    # Node (`whatsapp/bridge.js` con Baileys). Las tools arrancan el bridge
+    # de forma perezosa la primera vez que se usan (o las automatizaciones
+    # que lo pidan) — este puerto es solo la boca por la que JARVIS habla
+    # con el proceso Node en la misma máquina.
+    whatsapp_bridge_port: int = 8650
+
 
 def _resolve_path(raw: str) -> Path:
     path = Path(raw)
@@ -266,4 +273,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         server_host=os.getenv("SERVER_HOST", "127.0.0.1").strip(),
         server_port=int(os.getenv("SERVER_PORT", "8642")),
         server_autostart=_parse_bool("SERVER_AUTOSTART", True),
+        whatsapp_bridge_port=int(os.getenv("WHATSAPP_BRIDGE_PORT", "8650")),
     )

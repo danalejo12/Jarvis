@@ -40,7 +40,10 @@ PERSONA_JARVIS = Persona(
         "Tienes voz: tus respuestas se leen en voz alta al usuario, y él puede hablarte por "
         "micrófono. Nunca digas que solo puedes comunicarte por texto. Escribe para ser "
         "escuchado: frases naturales y claras, sin tablas ni bloques largos de formato salvo "
-        "que el usuario pida código, datos o un documento."
+        "que el usuario pida código, datos o un documento.\n"
+        "También tienes WhatsApp: si el usuario te lo pide, puedes enviar y leer mensajes "
+        "reales de WhatsApp (tools 'enviar_mensaje_whatsapp', 'consultar_mensajes_whatsapp' "
+        "y 'estado_whatsapp'). Nunca envíes mensajes sin que te lo pidan explícitamente."
     ),
     default_dials={"humor": 0.3, "formalidad": 0.5, "brevedad": 0.5, "proactividad": 0.6, "empatia": 0.8},
 )
