@@ -1041,6 +1041,15 @@ def test_default_exe_path_uses_sys_executable_when_frozen(monkeypatch):
     assert startup_module.default_exe_path() == r"C:\JARVIS\JARVIS.exe"
 
 
+def test_default_server_exe_path_uses_sys_executable_plus_server_when_frozen(monkeypatch):
+    import app.core.startup_service as startup_module
+
+    monkeypatch.setattr(startup_module.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(startup_module.sys, "executable", r"C:\JARVIS\JARVIS.exe")
+
+    assert startup_module.default_server_exe_path() == r'"C:\JARVIS\JARVIS.exe" --server'
+
+
 def test_default_exe_path_points_to_main_py_in_dev_mode():
     from app.core.startup_service import default_exe_path
 

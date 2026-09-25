@@ -216,6 +216,43 @@ def test_notify_status_is_a_noop_without_an_event_bus(tmp_path, monkeypatch):
     mgr.cancel_session(session.session_id)  # no debe lanzar sin bus
 
 
+def test_build_env_returns_heredada_env_when_no_dotenv_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    m = _manager(tmp_path, monkeypatch)
+    real_exists = Path.exists
+    monkeypatch.setattr(
+        manager_module.Path,
+        "exists",
+        lambda self: False if self.name == ".env" else real_exists(self),
+    )
+
+    env = m._build_env()
+    assert "PATH" in env
+
+
+def test_build_env_parses_dotenv_and_ignores_noise_lines(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    m = _manager(tmp_path, monkeypatch)
+    real_exists = Path.exists
+
+    def fake_exists(self) -> bool:
+        return True if self.name == ".env" else real_exists(self)
+
+    def fake_read_text(self, encoding="utf-8"):
+        del encoding
+        return "# comentario\nKEY=valore\nSIN_IGUAL\n=\nOTRA=2\n"
+
+    monkeypatch.setattr(manager_module.Path, "exists", fake_exists)
+    monkeypatch.setattr(manager_module.Path, "read_text", fake_read_text)
+
+    env = m._build_env()
+    assert env["KEY"] == "valore"
+    assert env["OTRA"] == "2"
+    assert "SIN_IGUAL" not in env
+
+
 def test_ensure_global_agent_copies_project_definition_when_missing(tmp_path, monkeypatch):
     proyecto_agent = tmp_path / "jarvis-autonomous.md"
     proyecto_agent.write_text("contenido del agente", encoding="utf-8")

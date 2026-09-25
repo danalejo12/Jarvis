@@ -80,6 +80,7 @@ asyncio_mode = "auto"
 source = ["app"]
 omit = [
     "app/ui/static/*",
+    "app/server/static/*",
     "app/voice/providers/faster_whisper/*",
     "*/__main__.py",
 ]

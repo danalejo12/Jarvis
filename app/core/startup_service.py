@@ -19,6 +19,17 @@ def default_exe_path() -> str:
     return f'"{sys.executable}" "{main_py}" --gui'
 
 
+def default_server_exe_path() -> str:
+    """Versión del modo servidor web (Etapa 2 — Second Brain 5.0): el
+    dashboard del navegador como experiencia de escritorio reemplaza a la
+    ventana de pywebview en el inicio automático con Windows cuando
+    `SERVER_AUTOSTART=true` (`settings.server_autostart`)."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --server'
+    main_py = Path(__file__).resolve().parents[2] / "main.py"
+    return f'"{sys.executable}" "{main_py}" --server'
+
+
 class StartupProvider(ABC):
     """Abstrae el mecanismo real de inicio automático del sistema
     operativo — `StartupService` nunca toca `winreg`/el registro

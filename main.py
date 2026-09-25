@@ -609,6 +609,135 @@ def _run_gui(
         guard.release()
 
 
+def _run_server(
+    settings: Settings,
+    vault: ObsidianVault,
+    tool_count: int,
+    guard: SingleInstanceGuard,
+) -> None:
+    """`python main.py --server` (Etapa 2 — Second Brain 5.0).
+
+    El dashboard del navegador reemplaza a la ventana de pywebview como
+    frontend de escritorio: MISMO cerebro (`_build_jarvis_core`), MISMO
+    `EventBus` y MISMO `ApplicationController` que la GUI — la diferencia es
+    que el front-end final es un WebSocket en `http://127.0.0.1:<SERVER_PORT>` y
+    que la confirmación llega del navegador (`BrowserConfirmationProvider`)
+    en vez de un diálogo nativo.
+
+    La voz también es web: `WebVoice` transcribe por HTTP (`POST /api/stt`)
+    lo que el micrófono del navegador graba, y sintetiza a MP3 lo que el
+    navegador reproduce (`GET /api/tts`). No se carga Whisper local en el
+    proceso salvo la primera vez que se pide una transcripción.
+
+    Para que la tool `configurar_inicio_automatico` siga siendo el único
+    punto de entrada real al registro, acá SOLO se registra el autostart
+    (vía `StartupService`, verificando contra el registro real) cuando
+    `SERVER_AUTOSTART=true` — el modo servidor es la experiencia de
+    escritorio que pide esta fase.
+    """
+    from app.application.controller import ApplicationController
+    from app.core.startup_service import StartupService, default_server_exe_path
+    from app.server.app import WebServer
+    from app.server.hub import BrowserConfirmationProvider, WebHub
+    from app.server.voice import WebVoice
+    from app.ui.provider_status import build_provider_status
+
+    # Un solo EventBus compartido — mismo patrón que `_run_gui`.
+    bus = EventBus()
+    confirmation = BrowserConfirmationProvider()
+    hub = WebHub()
+    confirmation.attach(hub)
+    # Personality: mismo motor persistente que la GUI (dials en el vault).
+    user_prompt = ""
+    from app.personality.engine import PersonalityEngine
+    personality = PersonalityEngine(vault._vault_path)
+    user_prompt = personality.personality_prompt()
+    # knowledge compartida entre core y dashboard no hace falta acá (el
+    # dashboard no tiene panel de galaxia), pero `_build_jarvis_core` ya
+    # construye su propia instancia — no duplicar.
+    core = _build_jarvis_core(
+        settings,
+        vault,
+        confirmation=confirmation,
+        event_bus=bus,
+        # El servidor web no carga voz local: la voz es web (micrófono del
+        # navegador + WebVoice). Estos callables son honestos: la tool
+        # estado_jarvis reporta que no hay voz/escritorio en este modo.
+        voice_status=lambda: False,
+        gui_status=lambda: False,
+        personality_prompt=user_prompt,
+    )
+
+    # Configuración que ve el dashboard: aplanada a lo que muestra la
+    # tarjeta de configuración del navegador (sin API keys ni rutas sensibles).
+    hello_config = {
+        "provider": settings.llm_provider,
+        "model": model_for(settings.llm_provider, settings),
+        "costMode": settings.ai_cost_mode,
+        "tools": str(tool_count),
+        "vault": str(vault._vault_path),
+    }
+
+    def _provider_status() -> list[dict]:
+        router = core.provider
+        if not hasattr(router, "status_report"):
+            router = None
+        return build_provider_status(settings, router)
+
+    controller = ApplicationController(
+        core,
+        event_bus=bus,
+        provider_status=_provider_status,
+        confirmation=confirmation,
+        speak=None,  # la voz es del navegador, el servidor no habla
+    )
+
+    voice = WebVoice(
+        model_size=settings.stt_model or "base",
+        language=settings.stt_language or "es",
+        voice=settings.tts_voice or "es-MX-JorgeNeural",
+    )
+    server = WebServer(
+        settings=settings,
+        controller=controller,
+        hub=hub,
+        voice=voice,
+        event_bus=bus,
+        hello_config=hello_config,
+        provider_status=_provider_status,
+    )
+    guard.on_activation_requested = controller.show_window
+
+    # Motor de automatizaciones: los resultados llegan al dashboard.
+    engine = build_automation_engine(
+        settings,
+        vault,
+        _automation_core_factory(settings, vault),
+        workflow_scheduler=_workflow_scheduler(settings, vault),
+        on_result=server.on_automation_result,
+    )
+
+    # Autostart verificado contra el registro real — solo si la config
+    # pide el modo servidor como experiencia de escritorio (5.0).
+    if settings.server_autostart:
+        resultado_startup = StartupService().enable_startup(default_server_exe_path())
+        if resultado_startup.verified:
+            log.info("Inicio automático en modo servidor verificado en el registro real")
+        else:
+            log.warning("No se pudo configurar el inicio automático en modo servidor: %s", resultado_startup.message)
+
+    async def _amain() -> None:
+        stop: asyncio.Future = asyncio.get_running_loop().create_future()
+        # El dashboard queda en el primer plano del flujo principal; por eso
+        # `start_hidden` no aplica (no hay ventana que ocultar).
+        await server.serve_forever(engine, stop=stop)
+
+    try:
+        asyncio.run(_amain())
+    finally:
+        guard.release()
+
+
 def main() -> None:
     # La consola de Windows no siempre usa UTF-8 por defecto; sin esto,
     # acentos/ñ/em-dash se corrompen en cmd.exe/PowerShell.
@@ -622,6 +751,7 @@ def main() -> None:
     providers_mode = "--providers" in sys.argv
     background_mode = "--background" in sys.argv
     telegram_mode = "--telegram" in sys.argv
+    server_mode = "--server" in sys.argv
 
     settings = load_settings()
 
@@ -631,14 +761,15 @@ def main() -> None:
         _print_provider_diagnostics(settings)
         return
 
-    # Instancia única (Fase E: Desktop Access) — SOLO para el modo GUI, que
-    # es la experiencia de "aplicación de escritorio" real; los modos
+    # Instancia única (Fase E: Desktop Access) — para los modos frontend
+    # GUI y servidor web, que son la experiencia de "aplicación de
+    # escritorio" real (un solo frontend activo a la vez); los modos
     # --voice/texto siguen siendo procesos de desarrollo normales, sin este
     # chequeo. Se hace ANTES de cualquier inicialización pesada (logging/DB/
     # vault/registro de tools) para que un segundo lanzamiento salga rápido
     # en vez de repetir todo ese trabajo solo para descartarlo.
     guard: SingleInstanceGuard | None = None
-    if gui_mode:
+    if gui_mode or server_mode:
         guard = SingleInstanceGuard(settings.desktop_ipc_port)
         if not guard.acquire():
             if not guard.notify_running_instance():
@@ -677,7 +808,7 @@ def main() -> None:
         )
     ) + 2
 
-    modo = "gráfica" if gui_mode else ("voz" if voice_mode else "texto")
+    modo = "gráfica" if gui_mode else ("servidor web" if server_mode else ("voz" if voice_mode else "texto"))
     configurados = ", ".join(sorted(build_all_configured_providers(settings)))
     print("=" * 42)
     print(" JARVIS — Multi-Model Intelligence")
@@ -705,6 +836,13 @@ def main() -> None:
         log.info("Iniciando interfaz gráfica")
         assert guard is not None  # siempre se arma arriba cuando gui_mode
         _run_gui(settings, vault, tool_count, guard, start_hidden=background_mode or settings.start_minimized)
+        return
+
+    if server_mode:
+        log.info("Iniciando servidor web (Second Brain 5.0) en %s:%s",
+                 settings.server_host, settings.server_port)
+        assert guard is not None  # siempre se arma arriba cuando server_mode
+        _run_server(settings, vault, tool_count, guard)
         return
 
     if telegram_mode:

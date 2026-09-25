@@ -147,6 +147,16 @@ class Settings:
     # por instalar la app.
     full_disk_access: bool = False
 
+    # Servidor web (Etapa 2 — Second Brain 5.0): `python main.py --server`
+    # levanta el dashboard en `http://<host>:<port>/`. Solo loopback por
+    # defecto (el navegador corre en la misma máquina), configurable si se
+    # quiere exponer; `server_autostart=true` registra el modo servidor en
+    # "Inicio con Windows" en lugar de la ventana de escritorio, que es la
+    # experiencia que pide esta fase.
+    server_host: str = "127.0.0.1"
+    server_port: int = 8642
+    server_autostart: bool = True
+
 
 def _resolve_path(raw: str) -> Path:
     path = Path(raw)
@@ -253,4 +263,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         google_credentials_path=_resolve_path(os.getenv("GOOGLE_OAUTH_CREDENTIALS_PATH", "credentials.json")),
         google_token_path=_resolve_path(os.getenv("GOOGLE_OAUTH_TOKEN_PATH", "data/google_token.json")),
         full_disk_access=_parse_bool("FULL_DISK_ACCESS", False),
+        server_host=os.getenv("SERVER_HOST", "127.0.0.1").strip(),
+        server_port=int(os.getenv("SERVER_PORT", "8642")),
+        server_autostart=_parse_bool("SERVER_AUTOSTART", True),
     )

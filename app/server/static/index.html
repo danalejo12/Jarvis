@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>J.A.R.V.I.S. — Dashboard</title>
+<link rel="stylesheet" href="static/style.css" />
+</head>
+<body data-theme="jarvis" class="state-idle">
+
+<div class="grid-bg"></div>
+<div class="vignette"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">◈</span>
+    <span class="brand-text">J.A.R.V.I.S.</span>
+  </div>
+  <div class="topbar-right">
+    <button type="button" class="theme-btn" id="themeBtn" title="Cambiar tema">
+      <span class="theme-icon">◐</span><span id="themeLabel">Jarvis</span>
+    </button>
+    <div class="conn-dot" id="connDot" title="Desconectado"></div>
+    <div class="status-chip" id="statusChip">
+      <span class="status-dot"></span>
+      <span id="statusText">CONECTANDO</span>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <section class="brain-panel">
+    <canvas id="brain" width="520" height="520"></canvas>
+    <div class="brain-label">
+      <span class="brain-state" id="brainState">CONECTANDO</span>
+      <span class="brain-sub" id="brainSub">iniciando servidor…</span>
+    </div>
+  </section>
+
+  <section class="chat-panel">
+    <div class="chat-log" id="chatLog" aria-live="polite">
+      <div class="empty-hint">Enviale un mensaje a JARVIS…</div>
+    </div>
+
+    <div class="voice-hint" id="voiceHint" hidden></div>
+
+    <form class="input-row" id="inputRow" autocomplete="off">
+      <input type="text" id="chatInput" placeholder="Escribí un mensaje o mantené el micrófono para hablar…" />
+      <button type="button" class="mic-btn" id="micBtn" title="Mantené el botón para hablar">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+      </button>
+      <button type="submit" class="send-btn" title="Enviar">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 20.5 22 12 3 3.5v6.6L15 12 3 13.9z"/></svg>
+      </button>
+    </form>
+  </section>
+
+  <aside class="side-panel">
+    <h3 class="panel-title">Estado del sistema</h3>
+    <div class="config-card" id="configCard">
+      <div class="empty-hint">Sin datos todavía.</div>
+    </div>
+    <h3 class="panel-title">Actividad</h3>
+    <div class="activity-feed" id="activityFeed">
+      <div class="empty-hint">Sin actividad.</div>
+    </div>
+  </aside>
+</main>
+
+<!-- Modal de confirmación -->
+<div class="modal-backdrop" id="confirmBackdrop" hidden>
+  <div class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="confirm-header">
+      <span class="confirm-title" id="confirmTitle">Confirmación</span>
+      <span class="risk-badge" id="riskBadge" hidden>RIESGO MEDIO</span>
+    </div>
+    <div class="confirm-message" id="confirmMessage"></div>
+    <div class="confirm-details" id="confirmDetails" hidden></div>
+    <div class="confirm-params" id="confirmParams" hidden></div>
+    <div class="confirm-actions">
+      <button type="button" class="btn-no" id="confirmNo">No</button>
+      <button type="button" class="btn-yes" id="confirmYes">Sí</button>
+    </div>
+  </div>
+</div>
+
+<!-- Overlay de reconexión -->
+<div class="reconnect-overlay" id="reconnectOverlay" hidden>
+  <div class="reconnect-card">
+    <div class="boot-spinner"></div>
+    <div class="reconnect-text" id="reconnectText">RECONECTANDO…</div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="static/app.js"></script>
+</body>
+</html>

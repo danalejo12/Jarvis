@@ -4,7 +4,7 @@ import winreg
 
 import pytest
 
-from app.core.startup_service import StartupProvider, StartupService, WindowsStartupProvider, default_exe_path
+from app.core.startup_service import StartupProvider, StartupService, WindowsStartupProvider, default_exe_path, default_server_exe_path
 
 # Subclave descartable bajo HKCU\Software — nunca toca la clave Run real del
 # usuario (mismo criterio que tests/test_autostart.py).
@@ -168,3 +168,10 @@ def test_default_exe_path_points_to_main_py_in_dev_mode():
 
     assert "main.py" in path
     assert "--gui" in path
+
+
+def test_default_server_exe_path_points_to_main_py_in_dev_mode():
+    path = default_server_exe_path()
+
+    assert "main.py" in path
+    assert "--server" in path
