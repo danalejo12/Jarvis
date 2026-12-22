@@ -81,14 +81,14 @@ def test_unread_request_searches_unread_first():
 
 @pytest.mark.asyncio
 async def test_local_model_gets_emails_prefetched_and_no_tools(context):
-    search = _FakeSearchEmail({"is:important newer_than:14d": "[a1] De: Banco — Asunto: Pago vencido — hoy\n  Su pago vence mañana"})
+    search = _FakeSearchEmail({"is:important newer_than:14d -category:promotions -category:social": "[a1] De: Banco — Asunto: Pago vencido — hoy\n  Su pago vence mañana"})
     provider = _LocalStubProvider([LLMResponse(content="1. Banco: pago vence mañana (urgente).")])
     core = JarvisCore(provider, context, tools={"buscar_correo": search})
 
     result = await core.think("Puedes hacer un análisis de los correos mas importantes")
 
     assert result == "1. Banco: pago vence mañana (urgente)."
-    assert search.queries == ["is:important newer_than:14d"]
+    assert search.queries == ["is:important newer_than:14d -category:promotions -category:social"]
     sent = provider.calls[0][-1].content
     assert DIGEST_MARKER in sent
     assert "Pago vencido" in sent
@@ -101,13 +101,13 @@ async def test_local_model_gets_emails_prefetched_and_no_tools(context):
 
 @pytest.mark.asyncio
 async def test_falls_back_to_inbox_when_nothing_important(context):
-    search = _FakeSearchEmail({"in:inbox newer_than:7d": "[b2] De: Ana — Asunto: Reunión — ayer\n  Nos vemos"})
+    search = _FakeSearchEmail({"in:inbox newer_than:7d -category:promotions -category:social": "[b2] De: Ana — Asunto: Reunión — ayer\n  Nos vemos"})
     provider = _LocalStubProvider([LLMResponse(content="Ana propone reunión.")])
     core = JarvisCore(provider, context, tools={"buscar_correo": search})
 
     await core.think("analiza mis correos importantes")
 
-    assert search.queries[-1] == "in:inbox newer_than:7d"
+    assert search.queries[-1] == "in:inbox newer_than:7d -category:promotions -category:social"
     assert "Reunión" in provider.calls[0][-1].content
 
 
@@ -124,3 +124,26 @@ async def test_cloud_route_is_untouched(context):
 
     assert search.queries == []
     assert provider.tool_schemas[0] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_mailbox_failure_is_reported_instead_of_improvised(context):
+    class _Expired(_FakeSearchEmail):
+        async def execute(self, **kwargs: Any) -> ToolResult:
+            return ToolResult(success=False, error="Google caducó el permiso.")
+
+    provider = _LocalStubProvider([])
+    core = JarvisCore(provider, context, tools={"buscar_correo": _Expired({})})
+
+    answer = await core.think("analiza mis correos importantes")
+
+    assert "No pude leer tu correo" in answer and "caducó" in answer
+    assert provider.calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_empty_mailbox_does_not_reach_the_model(context):
+    provider = _LocalStubProvider([])
+    core = JarvisCore(provider, context, tools={"buscar_correo": _FakeSearchEmail({})})
+    assert "no hay mensajes" in await core.think("analiza mis correos importantes")
+    assert provider.calls == []

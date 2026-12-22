@@ -116,3 +116,54 @@ def test_google_service_mixin_builds_and_caches_the_service_lazily(tmp_path, mon
     assert tool._get_service() is sentinel
     assert tool._get_service() is sentinel  # segunda llamada: cacheado, no reconstruye
     assert calls == [("gmail", "v1")]
+
+
+def _expired_token(tmp_path, monkeypatch, message):
+    from google.auth.exceptions import RefreshError
+    from google.oauth2.credentials import Credentials
+
+    class _Creds:
+        valid, expired, refresh_token = False, True, "r"
+
+        def refresh(self, request):
+            raise RefreshError(message)
+
+    token = tmp_path / "token.json"
+    token.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(Credentials, "from_authorized_user_file", lambda *a, **k: _Creds())
+    return token
+
+
+def test_expired_consent_explains_how_to_reconnect_and_keeps_the_token(tmp_path, monkeypatch):
+    token = _expired_token(tmp_path, monkeypatch, "invalid_grant: Bad Request")
+    with pytest.raises(GoogleAuthError, match="autorizar_gmail"):
+        load_credentials(tmp_path / "c.json", token)
+    assert token.read_text(encoding="utf-8") == "{}"
+
+
+def test_other_refresh_failures_are_not_reported_as_expired_consent(tmp_path, monkeypatch):
+    from google.auth.exceptions import RefreshError
+
+    token = _expired_token(tmp_path, monkeypatch, "internal_failure")
+    with pytest.raises(RefreshError):
+        load_credentials(tmp_path / "c.json", token)
+
+
+def test_reauthorizing_replaces_the_cached_client(tmp_path, monkeypatch):
+    import os
+
+    from app.integrations import google_auth
+
+    token = tmp_path / "token.json"
+    token.write_text("{}", encoding="utf-8")
+    built = []
+    monkeypatch.setattr(google_auth, "build_service", lambda *a, **k: built.append(1) or object())
+
+    class _Tool(google_auth.GoogleServiceMixin):
+        _api_name, _api_version = "gmail", "v1"
+
+    tool = _Tool(tmp_path / "c.json", token)
+    assert tool._get_service() is tool._get_service()
+    os.utime(token, (1, 1))
+    tool._get_service()
+    assert len(built) == 2

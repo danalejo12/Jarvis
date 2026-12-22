@@ -24,7 +24,9 @@ _REVIEW = re.compile(
 _COMPOSE = re.compile(r"\b(envi\w*|mand\w*|escrib\w*|redact\w*|respond\w*|contest\w*|borr\w*|elimin\w*|archiv\w*)\b")
 _UNREAD = re.compile(r"\b(no leidos?|sin leer|nuevos?)\b")
 
-_FALLBACK_QUERY = "in:inbox newer_than:7d"
+# Gmail ya clasifica la publicidad; el modelo local la confunde con lo importante.
+_NO_ADS = "-category:promotions -category:social"
+_FALLBACK_QUERY = f"in:inbox newer_than:7d {_NO_ADS}"
 
 
 def _normalize(text: str) -> str:
@@ -40,8 +42,8 @@ def is_email_digest_request(text: str) -> bool:
 
 def digest_queries(text: str) -> list[str]:
     """Gmail queries to try in order until one returns results."""
-    first = "is:unread newer_than:14d" if _UNREAD.search(_normalize(text)) else "is:important newer_than:14d"
-    return [first, _FALLBACK_QUERY]
+    kind = "is:unread" if _UNREAD.search(_normalize(text)) else "is:important"
+    return [f"{kind} newer_than:14d {_NO_ADS}", _FALLBACK_QUERY]
 
 
 def digest_block(results: str, query: str) -> str:

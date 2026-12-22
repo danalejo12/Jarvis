@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import os
 from typing import Any
 
 from app.core.logging_setup import get_logger
@@ -26,6 +27,20 @@ class GoogleAuthError(RuntimeError):
     """`credentials.json` falta, o el usuario nunca completó el consentimiento OAuth."""
 
 
+EXPIRED_MESSAGE = (
+    "Google caducó o revocó el permiso de tu cuenta. Pídeme «conecta mi Gmail» (autorizar_gmail) y acepta en el "
+    "navegador. Si ocurre cada 7 días, la app de Google Cloud está en modo «Testing»: publícala («In production»)."
+)
+
+
+def _save_token(token_path: Path, content: str) -> None:
+    """Atómico: un corte a mitad de escritura no puede dejar el token vacío."""
+    token_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = token_path.with_suffix(".tmp")
+    temporary.write_text(content, encoding="utf-8")
+    os.replace(temporary, token_path)
+
+
 def load_credentials(credentials_path: Path, token_path: Path, *,
                      scopes: list[str] | None = None, reauthorize: bool = False) -> Any:
     """Devuelve credenciales OAuth válidas para Gmail/Calendar.
@@ -39,6 +54,7 @@ def load_credentials(credentials_path: Path, token_path: Path, *,
     (`asyncio.to_thread`) — bloquea hasta que el navegador confirma.
     """
     try:
+        from google.auth.exceptions import RefreshError
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
@@ -60,9 +76,13 @@ def load_credentials(credentials_path: Path, token_path: Path, *,
         return creds
 
     if creds is not None and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-        token_path.parent.mkdir(parents=True, exist_ok=True)
-        token_path.write_text(creds.to_json(), encoding="utf-8")
+        try:
+            creds.refresh(Request())
+        except RefreshError as exc:
+            if "invalid_grant" in str(exc):
+                raise GoogleAuthError(EXPIRED_MESSAGE) from exc
+            raise
+        _save_token(token_path, creds.to_json())
         return creds
 
     if not credentials_path.exists():
@@ -74,8 +94,7 @@ def load_credentials(credentials_path: Path, token_path: Path, *,
 
     flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), requested)
     creds = flow.run_local_server(port=0)
-    token_path.parent.mkdir(parents=True, exist_ok=True)
-    token_path.write_text(creds.to_json(), encoding="utf-8")
+    _save_token(token_path, creds.to_json())
     log.info("Autenticación de Google completada — token guardado en '%s'.", token_path)
     return creds
 
@@ -107,9 +126,22 @@ class GoogleServiceMixin:
         self._credentials_path = credentials_path
         self._token_path = token_path
         self._service = service
+        self._token_version: int | None = None  # None: servicio inyectado
+
+    def _is_stale(self) -> bool:
+        """El cliente cacheado ya no vale: se reautorizó o su acceso expiró."""
+        if self._token_version is None:
+            return False
+        try:
+            changed = self._token_path.stat().st_mtime_ns != self._token_version
+        except OSError:
+            return True
+        credentials = getattr(getattr(self._service, "_http", None), "credentials", None)
+        return changed or getattr(credentials, "expired", False) is True
 
     def _get_service(self) -> Any:
-        if self._service is None:
+        if self._service is None or self._is_stale():
             extra = {"scopes": list(self._required_scopes)} if self._required_scopes else {}
             self._service = build_service(self._api_name, self._api_version, self._credentials_path, self._token_path, **extra)
+            self._token_version = self._token_path.stat().st_mtime_ns if self._token_path.exists() else None
         return self._service

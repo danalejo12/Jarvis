@@ -28,6 +28,7 @@ PROBE_INTERVAL_S = 1800
 PROBE_RETRY_BASE_S, PROBE_RETRY_MAX_S = 60, 900
 PROBE_TIMEOUT_S = 120
 PUBLISH_EVERY_S = 60
+MAX_LOG_BYTES = 5_000_000
 SLOW_CHECKS_TOLERATED = 6  # ~30-40 s: a busy PC can miss the 2 s deadline
 
 
@@ -110,6 +111,15 @@ def _in_background(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name='ollama-probe', daemon=True).start()
 
 
+def rotate_log(path: Path) -> None:
+    """The child owns the file while running, so it can only rotate at launch."""
+    try:
+        if path.stat().st_size > MAX_LOG_BYTES:
+            os.replace(path, path.with_name(path.name + '.1'))
+    except OSError:
+        pass  # missing, or still held by a process that is closing
+
+
 class ManagedService:
     def __init__(self, name: str, command: list[str], url: str, log_dir: Path, *,
                  probe=reachable, spawn=subprocess.Popen, env: dict[str, str] | None = None):
@@ -130,6 +140,8 @@ class ManagedService:
 
     def _launch(self) -> None:
         self.log_dir.mkdir(parents=True, exist_ok=True)
+        for stream in ('stdout', 'stderr'):
+            rotate_log(self.log_dir / f'{self.name}.{stream}.log')
         try:
             with (self.log_dir / f'{self.name}.stdout.log').open('ab') as out, \
                  (self.log_dir / f'{self.name}.stderr.log').open('ab') as err:

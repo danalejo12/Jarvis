@@ -35,3 +35,16 @@ def test_local_environment_removes_remote_credentials():
     assert env['TTS_PROVIDER'] == 'local'
     assert env['PATH'] == 'keep'
     assert 'CUDA_VISIBLE_DEVICES' not in env
+
+
+def test_oversized_log_is_rotated_when_the_service_starts(tmp_path, monkeypatch):
+    from app.core import local_service_supervisor as supervisor
+
+    monkeypatch.setattr(supervisor, 'MAX_LOG_BYTES', 10)
+    (tmp_path / 'test.stderr.log').write_text('x' * 50, encoding='utf-8')
+    (tmp_path / 'test.stdout.log').write_text('corto', encoding='utf-8')
+    ManagedService('test', ['python'], 'http://127.0.0.1:1/health', tmp_path,
+                   probe=lambda _: False, spawn=Mock()).check(now=0)
+    assert (tmp_path / 'test.stderr.log.1').stat().st_size == 50
+    assert (tmp_path / 'test.stderr.log').stat().st_size == 0
+    assert (tmp_path / 'test.stdout.log').read_text(encoding='utf-8') == 'corto'

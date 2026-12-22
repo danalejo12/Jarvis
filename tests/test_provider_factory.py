@@ -102,8 +102,10 @@ def test_create_llm_provider_raises_for_unknown_provider():
 
 
 def test_create_llm_provider_dispatches_ollama():
+    from app.ai.providers.ollama_provider import OllamaProvider
+
     provider = create_llm_provider(_settings(llm_provider="ollama"))
-    assert isinstance(provider, OpenAICompatibleProvider)
+    assert isinstance(provider, OllamaProvider)
 
 
 def test_get_api_key_returns_placeholder_for_ollama_without_requiring_a_real_key():

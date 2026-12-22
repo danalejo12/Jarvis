@@ -1,8 +1,19 @@
 from __future__ import annotations
 
 import logging
+import os
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_environment():
+    """load_settings() vuelca .env en el proceso; sin esto, el resultado de
+    un test dependía de cuáles se hubieran ejecutado antes."""
+    original = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(original)
 
 
 @pytest.fixture(autouse=True)

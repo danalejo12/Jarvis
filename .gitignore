@@ -64,6 +64,7 @@ _snapshot_audit.tar.gz
 # acceso reales): nunca se versiona. El lockfile no aporta nada sin node_modules.
 whatsapp/node_modules/
 whatsapp/auth/
+whatsapp/auth-perdida-*/
 whatsapp/package-lock.json
 
 # Proyectos y artefactos producidos por ejecutar_codigo.

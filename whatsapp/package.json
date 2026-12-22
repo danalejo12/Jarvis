@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node bridge.js",
-    "test": "node --test operations.test.js bridge.test.js"
+    "test": "node --test operations.test.js bridge.test.js auth-store.test.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",

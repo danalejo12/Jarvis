@@ -53,6 +53,9 @@ async def _access_log_middleware(request: web.Request, handler):
     petición entrante — método, ruta, IP y user-agent — para distinguir si el
     navegador del usuario llega al server (diagnóstico del dashboard que queda
     en "reconectando" sin completar el handshake WS)."""
+    if request.path == "/api/health":
+        # El supervisor la consulta cada 5 s: era el 97 % del log.
+        return await handler(request)
     ua = request.headers.get("User-Agent", "")[:200]
     if request.path == "/ws":
         log.info(

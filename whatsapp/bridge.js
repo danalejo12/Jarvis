@@ -25,9 +25,11 @@ const {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   DisconnectReason,
+  BufferJSON,
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
 const { normalizeJid, messageAction, sendFile } = require("./operations");
+const { prepareAuthDir, saveCreds } = require("./auth-store");
 
 const PORT = parseInt(process.env.PORT || "8650", 10);
 const BRIDGE_TOKEN = process.env.WHATSAPP_BRIDGE_TOKEN || "";
@@ -82,8 +84,12 @@ function startWhatsApp() {
   stage = "starting";
   qrCode = null;
 
-  useMultiFileAuthState(AUTH_DIR)
-    .then(async ({ state, saveCreds }) => {
+  Promise.resolve()
+    .then(() => {
+      prepareAuthDir(AUTH_DIR);
+      return useMultiFileAuthState(AUTH_DIR);
+    })
+    .then(async ({ state }) => {
       const { version } = await fetchLatestBaileysVersion();
       socket = makeWASocket({
         version,
@@ -93,7 +99,11 @@ function startWhatsApp() {
         browser: ["JARVIS (Second Brain 5.0)", "Chrome", "5.0"],
       });
 
-      socket.ev.on("creds.update", saveCreds);
+      socket.ev.on("creds.update", () => {
+        // Un fallo puntual (antivirus) no debe tumbar el puente: la versión
+        // anterior sigue intacta y la siguiente actualización lo reintenta.
+        try { saveCreds(AUTH_DIR, state.creds, BufferJSON && BufferJSON.replacer); } catch { /* se conserva la anterior */ }
+      });
 
       socket.ev.on("connection.update", (update) => {
         const { connection, lastDisconnect, qr } = update;

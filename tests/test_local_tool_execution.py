@@ -577,7 +577,7 @@ async def test_prefetched_digest_is_mandatory_evidence_not_optional_memory(tmp_p
     context = ConversationContext(database)
     core = JarvisCore(router, context)
     digest = "EVIDENCIA DE CORREO DE PRUEBA " * 3000
-    core._email_digest = AsyncMock(return_value=digest)
+    core._email_digest = AsyncMock(return_value=(digest, ""))
     reply = await core.think("Revisa los correos de prueba")
     assert "contexto" in reply.casefold()
     assert context.messages[0].user_request is None

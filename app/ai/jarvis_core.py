@@ -249,7 +249,7 @@ class JarvisCore:
                     await self._record_brain(self._brain.record_personal_context, personal_sources)
             except Exception:
                 log.warning("No se pudo cargar la memoria personal actual.", exc_info=True)
-        digest = await self._email_digest(user_input) if local_memory else ""
+        digest, digest_problem = await self._email_digest(user_input) if local_memory else ("", "")
         if digest:
             effective_input += "\n\n" + digest
         if local_memory:
@@ -265,6 +265,9 @@ class JarvisCore:
                 effective_input = user_input
         self._context.add_user_message(effective_input, images=images, user_request=(
             user_input if local_memory and not digest and effective_input != user_input else None))
+        if digest_problem:
+            self._context.add_assistant_message(digest_problem)
+            return digest_problem
 
         previous_signature: str | None = None
         repeats = 0
@@ -413,22 +416,25 @@ class JarvisCore:
             for tool in tools
         ]
 
-    async def _email_digest(self, user_input: str) -> str:
-        """Fetch emails for a review request so a small local model only analyzes them."""
+    async def _email_digest(self, user_input: str) -> tuple[str, str]:
+        """Fetch emails for a review request so a small local model only analyzes them.
+
+        Returns (context, problem). A problem is told to the user verbatim: the
+        model would otherwise improvise as if the mailbox had been read."""
         from app.ai.email_digest import DIGEST_MAX_RESULTS, digest_block, digest_queries, is_email_digest_request
 
         if "buscar_correo" not in self.tools or not is_email_digest_request(user_input):
-            return ""
+            return "", ""
         for index, query in enumerate(digest_queries(user_input)):
             call = ToolCall(id=f"digest_{index}", name="buscar_correo",
                             input={"consulta": query, "max_resultados": DIGEST_MAX_RESULTS})
             result = await self._execute_tool(call)
             if result.is_error:
                 log.warning("Prefetch de correo falló: %s", result.content[:200])
-                return ""
+                return "", f"No pude leer tu correo. {result.content}"
             if "Sin resultados." not in result.content:
-                return digest_block(result.content, query)
-        return ""
+                return digest_block(result.content, query), ""
+        return "", "Revisé tu correo: no hay mensajes importantes ni recientes en la bandeja de entrada."
 
     async def _execute_tool(self, call: ToolCall) -> ToolResult:
         result = await self._router.execute(
