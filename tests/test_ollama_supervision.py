@@ -130,6 +130,23 @@ def test_own_server_restarts_once_when_binary_reappears(world):
     assert world.state["state"] == "ok"
 
 
+def test_a_slow_check_does_not_trigger_another_generation(world):
+    world.server = False
+    world.service.check(0)
+    world.server = True
+    world.service.check(5)
+    assert (world.probes, world.state["state"]) == (1, "ok")
+    world.server = False
+    world.service.check(10)
+    world.server = True
+    world.service.check(15)
+    assert (world.probes, world.state["state"]) == (1, "ok")
+    world.server = False
+    for now in range(20, 80, 5):
+        world.service.check(now)
+    assert world.state["state"] == "starting"
+
+
 def test_foreign_server_is_never_terminated(world):
     world.binary = False
     world.service.check(0)

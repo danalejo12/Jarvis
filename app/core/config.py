@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 
 def _project_root() -> Path:
@@ -179,6 +179,18 @@ def _parse_bool(name: str, default: bool) -> bool:
     return raw == "true"
 
 
+# Solo se usa si OLLAMA_MODEL no está definido: el modelo local se elige ahí y
+# en ningún otro sitio (supervisor, scripts y agentes lo leen de esta variable).
+DEFAULT_OLLAMA_MODEL = "mistral:latest"
+
+
+def configured_ollama_model(env_file: Path | None = None) -> str:
+    """OLLAMA_MODEL efectivo, sin volcar el resto de .env al entorno."""
+    return (os.getenv("OLLAMA_MODEL")
+            or dotenv_values(env_file or PROJECT_ROOT / ".env").get("OLLAMA_MODEL")
+            or DEFAULT_OLLAMA_MODEL)
+
+
 def load_settings(env_file: Path | None = None) -> Settings:
     """Carga la configuración desde variables de entorno / .env.
 
@@ -229,7 +241,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         nvidia_model=os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct"),
         nvidia_base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
         ollama_enabled=_parse_bool("OLLAMA_ENABLED", False),
-        ollama_model=os.getenv("OLLAMA_MODEL", "mistral:latest"),
+        ollama_model=os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
         ai_cost_mode=ai_cost_mode,
         obsidian_vault_path=_resolve_path(os.getenv("OBSIDIAN_VAULT_PATH", "./JARVIS_VAULT")),

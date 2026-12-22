@@ -17,7 +17,7 @@ import urllib.request
 import psutil
 
 from app.core import local_model_health as health
-from app.core.config import PROJECT_ROOT, load_settings
+from app.core.config import DEFAULT_OLLAMA_MODEL, PROJECT_ROOT, load_settings
 from app.core.single_instance import SingleInstanceGuard
 
 log = logging.getLogger('jarvis.local_services')
@@ -28,6 +28,7 @@ PROBE_INTERVAL_S = 1800
 PROBE_RETRY_BASE_S, PROBE_RETRY_MAX_S = 60, 900
 PROBE_TIMEOUT_S = 120
 PUBLISH_EVERY_S = 60
+SLOW_CHECKS_TOLERATED = 6  # ~30-40 s: a busy PC can miss the 2 s deadline
 
 
 def local_environment(source: dict[str, str]) -> dict[str, str]:
@@ -38,7 +39,7 @@ def local_environment(source: dict[str, str]) -> dict[str, str]:
     for key in ('OPENAI_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY',
                 'ANTHROPIC_API_KEY', 'NVIDIA_API_KEY'):
         env[key] = ''
-    model = source.get('OLLAMA_MODEL', 'mistral:latest')
+    model = source.get('OLLAMA_MODEL') or DEFAULT_OLLAMA_MODEL
     env.update(LLM_PROVIDER='ollama', MODEL=model, AGENT_MODEL=model,
                OLLAMA_MODEL=model, OLLAMA_ENABLED='true',
                OLLAMA_BASE_URL='http://127.0.0.1:11434/v1',
@@ -166,6 +167,7 @@ class OllamaService(ManagedService):
         self._probing = False
         self._outcome: tuple[str | None] | None = None  # written by the probe thread
         self._binary_lost = False
+        self._missed_checks = 0
 
     def check(self, now: float) -> None:
         missing = not self.binary_present()
@@ -176,10 +178,14 @@ class OllamaService(ManagedService):
         self._publish(now)
 
     def _check_unreachable(self, now: float, missing: bool) -> None:
-        self._next_probe = now  # probe as soon as the server is back
         if self.child is not None and self.child.poll() is None:
+            self._missed_checks += 1
+            if self._missed_checks <= SLOW_CHECKS_TOLERATED and self._state[0] != 'starting':
+                return  # slow, not down: another probe could evict a model in use
+            self._next_probe = now
             self._set('starting')
             return
+        self._next_probe = now  # probe as soon as the server is back
         if now < self.next_start:
             return
         if self.updating():
@@ -200,6 +206,7 @@ class OllamaService(ManagedService):
 
     def _check_reachable(self, now: float, missing: bool) -> None:
         self._launch_delay = RETRY_BASE_S
+        self._missed_checks = 0
         if missing:
             self._binary_lost = True
             self._set('degraded', health.MISSING_BINARY)
