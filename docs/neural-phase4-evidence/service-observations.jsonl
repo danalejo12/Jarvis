@@ -1,0 +1,2 @@
+{"observed_at": "2026-11-11T00:01:45.031302+00:00", "telegram": "running", "busy": true, "note": "Service remains available during GPU evaluation; latency is not isolated from interactive use."}
+{"observed_at": "2026-11-11T00:16:29.715698+00:00", "telegram": "running", "busy": false, "note": "Post-evaluation service check; no messages sent."}

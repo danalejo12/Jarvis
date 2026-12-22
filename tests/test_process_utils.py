@@ -67,3 +67,13 @@ async def test_run_subprocess_cancellation_kills_the_real_process(tmp_path: Path
 
     await asyncio.sleep(5.5)
     assert not marker.exists()
+
+
+async def test_timeout_kills_spawned_child(tmp_path):
+    marker = tmp_path / "child.txt"
+    child_script = f"import time,pathlib; time.sleep(2); pathlib.Path({str(marker)!r}).write_text('orphan')"
+    parent_script = f"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',{child_script!r}]); time.sleep(30)"
+    result = await run_subprocess(sys.executable, "-c", parent_script, timeout_seconds=0.7)
+    assert result.timed_out
+    await asyncio.sleep(2.5)
+    assert not marker.exists()

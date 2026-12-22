@@ -7,6 +7,7 @@ from typing import Any
 
 from app.database.db import connect
 from app.interfaces.tool import RiskLevel
+from app.security.redaction import redact_sensitive
 
 
 class AuditLogger:
@@ -37,8 +38,8 @@ class AuditLogger:
                     "tool_execution",
                     tool_name,
                     int(risk_level),
-                    json.dumps(parameters, ensure_ascii=False, default=str),
-                    result,
+                    json.dumps(redact_sensitive(parameters), ensure_ascii=False, default=str),
+                    str(redact_sensitive(result)),
                     int(authorized),
                 ),
             )

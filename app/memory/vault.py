@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from app.security.secrets import SecretScanner
 
 # Categorías fijadas en la Fase 1 (estructura de carpetas de JARVIS_VAULT/).
 CATEGORIES = (
@@ -58,13 +59,28 @@ class ObsidianVault:
     def __init__(self, vault_path: Path) -> None:
         self._vault_path = vault_path
 
+    def note_path(self, category: str, title: str) -> Path:
+        self._validate_category(category)
+        root = self._vault_path.resolve()
+        path = (root / category / f"{slugify(title)}.md").resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("La nota está fuera del vault (enlace no permitido).")
+        return path
+
+    def delete_note(self, category: str, title: str) -> bool:
+        path = self.note_path(category, title)
+        if not path.is_file():
+            return False
+        path.unlink()
+        return True
+
     def save_note(
         self, category: str, title: str, content: str, extra_metadata: dict[str, Any] | None = None
     ) -> Path:
         self._validate_category(category)
-        carpeta = self._vault_path / category
+        ruta = self.note_path(category, title)
+        carpeta = ruta.parent
         carpeta.mkdir(parents=True, exist_ok=True)
-        ruta = carpeta / f"{slugify(title)}.md"
 
         existente = self._parse(ruta) if ruta.exists() else None
         metadata: dict[str, Any] = dict(existente.metadata) if existente else {
@@ -81,7 +97,7 @@ class ObsidianVault:
 
     def read_note(self, category: str, title: str) -> Note | None:
         self._validate_category(category)
-        ruta = self._vault_path / category / f"{slugify(title)}.md"
+        ruta = self.note_path(category, title)
         if not ruta.exists():
             return None
         return self._parse(ruta)
@@ -108,21 +124,26 @@ class ObsidianVault:
                 continue
             for ruta in sorted(carpeta.glob("*.md")):
                 nota = self._parse(ruta)
+                if nota.metadata.get("jarvis_telemetry"):
+                    continue
                 texto_buscable = f"{nota.title}\n{nota.content}".lower()
                 if query_lower in texto_buscable:
                     resultados.append(nota)
         return resultados
 
     def load_user_context(self) -> str:
-        """Concatena las notas de `Usuario/` y `Preferencias/` para
-        inyectarlas como contexto inicial — lo que JARVIS ya "sabe" del
-        usuario sin tener que buscarlo. Vacío si no hay notas todavía."""
+        """Concatena notas de contexto del usuario para el prompt inicial.
+
+        Solo incluye contenido no sensible desde `Usuario/` y `Preferencias/`.
+        Si no hay notas o todas contienen secretos, devuelve una cadena vacía.
+        """
         bloques: list[str] = []
+        scanner = SecretScanner()
         for cat in _CONTEXT_CATEGORIES:
             for nombre in self.list_notes(cat):
                 _, titulo = nombre.split("/", 1)
                 nota = self.read_note(cat, titulo)
-                if nota is not None:
+                if nota is not None and not scanner.contains_secret(nota.content):
                     bloques.append(f"### {nota.category}/{nota.title}\n{nota.content}")
         return "\n\n".join(bloques)
 
@@ -132,8 +153,9 @@ class ObsidianVault:
                 f"Categoría inválida: '{category}'. Debe ser una de: {', '.join(CATEGORIES)}"
             )
 
-    @staticmethod
-    def _parse(ruta: Path) -> Note:
+    def _parse(self, ruta: Path) -> Note:
+        if not ruta.resolve().is_relative_to(self._vault_path.resolve()):
+            raise ValueError("La nota está fuera del vault (enlace no permitido).")
         texto = ruta.read_text(encoding="utf-8")
         match = _FRONTMATTER_PATTERN.match(texto)
         if match:

@@ -116,14 +116,10 @@ def _build_provider(
         )
 
     if provider_id == "ollama":
-        # Ollama expone el mismo formato OpenAI Chat Completions en
-        # localhost (ver docs/ROADMAP.md, Fase 12) — mismo código otra vez,
-        # solo cambia base_url. 100% local: sin esta key ni este proveedor
-        # nunca sale una request a internet.
-        from app.ai.providers.openai_compatible_provider import OpenAICompatibleProvider
-        return OpenAICompatibleProvider(
-            api_key=api_key, model=model, base_url=settings.ollama_base_url, system_prompt=system_prompt
-        )
+        # Reutiliza el contrato existente con transporte nativo acotado:
+        # descubrimiento por modelo, métricas y loopback obligatorio.
+        from app.ai.providers.ollama_provider import OllamaProvider
+        return OllamaProvider(model=model, base_url=settings.ollama_base_url, system_prompt=system_prompt)
 
     raise ValueError(f"Proveedor LLM desconocido: '{provider_id}'")
 
@@ -153,6 +149,12 @@ def build_all_configured_providers(
     (incluido, en el peor caso, solo el primario).
     """
     providers: dict[str, LLMProvider] = {}
+    if settings.llm_provider == "ollama" and not settings.ollama_allow_external_fallback:
+        # A local-only session must not even construct remote SDK clients,
+        # including when an unrelated shell still holds API credentials.
+        return {"ollama": _build_provider(
+            "ollama", OLLAMA_PLACEHOLDER_API_KEY, settings.ollama_model, settings, system_prompt
+        )}
     for provider_id, key_attr in _PROVIDER_API_KEY_ATTR.items():
         api_key = getattr(settings, key_attr)
         if not api_key:
@@ -161,7 +163,7 @@ def build_all_configured_providers(
             provider_id, api_key, model_for(provider_id, settings), settings, system_prompt
         )
 
-    if settings.ollama_enabled:
+    if settings.ollama_enabled or settings.llm_provider == "ollama":
         providers["ollama"] = _build_provider(
             "ollama", OLLAMA_PLACEHOLDER_API_KEY, model_for("ollama", settings), settings, system_prompt
         )

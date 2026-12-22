@@ -10,13 +10,17 @@ y mensajes entrantes son SAFE.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+import asyncio
+import base64
+import mimetypes
+import uuid
+from pathlib import Path
 
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
 from app.whatsapp.client import WhatsAppBridgeError
 from app.whatsapp.service import WhatsAppBridgeService
-
-_QR_RENDER_URL = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={qr}"
+from app.security.file_policy import FileAccessPolicy
+from app.security.secrets import SecretScanner
 
 
 def _not_running_message(result: Any) -> str:
@@ -78,8 +82,11 @@ class WhatsAppQrTool(Tool):
     risk_level = RiskLevel.MEDIUM
     input_schema = {"type": "object", "properties": {}}
 
-    def __init__(self, service: WhatsAppBridgeService) -> None:
+    def __init__(self, service: WhatsAppBridgeService, workspace: Path | None = None,
+                 policy: FileAccessPolicy | None = None) -> None:
         self._service = service
+        self._workspace = workspace or Path.cwd()
+        self._policy = policy or FileAccessPolicy((self._workspace,))
 
     def confirmation_details(self, parameters: dict[str, Any]) -> str:
         del parameters
@@ -102,12 +109,21 @@ class WhatsAppQrTool(Tool):
                 success=False,
                 error=f"El bridge todavía no generó el QR (estado: {stage}). " "Intentá de nuevo en unos segundos.",
             )
+        try:
+            destination = self._policy.resolve(str(self._workspace / "imagenes" / f"whatsapp-qr-{uuid.uuid4().hex}.png"))
+            def save_qr() -> None:
+                import qrcode
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                qrcode.make(qr).save(destination)
+            await asyncio.to_thread(save_qr)
+        except (ImportError, OSError, ValueError) as exc:
+            return ToolResult(False, error=f"No se pudo generar el QR local ({type(exc).__name__}). Instala qrcode; el QR no se envió a terceros.")
         return ToolResult(
             success=True,
             output=(
                 "Escaneá este QR con WhatsApp → Dispositivos vinculados → Vincular un dispositivo:\n"
-                f"🔗 {_QR_RENDER_URL.format(qr=quote(qr))}\n"
-                "También podés usar el QR crudo. Avisame cuando lo hayas escaneado "
+                f"Imagen local: {destination}\n"
+                "El QR se generó localmente, sin servicios externos. Avisame cuando lo hayas escaneado "
                 "y verifico la conexión con 'estado_whatsapp'."
             ),
         )
@@ -130,7 +146,7 @@ class WhatsAppSendMessageTool(Tool):
         "properties": {
             "destinatario": {
                 "type": "string",
-                "description": "Número con código de país, ej. '5491122334455', o 'alias@s.whatsapp.net'.",
+                "description": "Número internacional, ej. '573001234567', o JID observado en consultar_mensajes_whatsapp.",
             },
             "texto": {"type": "string", "description": "Texto del mensaje a enviar."},
         },
@@ -160,6 +176,8 @@ class WhatsAppSendMessageTool(Tool):
         except WhatsAppBridgeError as exc:
             return ToolResult(success=False, error=str(exc))
         message_id = data.get("id", "")
+        if not message_id:
+            return ToolResult(False, error="WhatsApp no confirmó un ID de envío.")
         return ToolResult(
             success=True,
             output=f"Mensaje enviado a {destinatario} (id={message_id}).",
@@ -179,6 +197,8 @@ class WhatsAppMessagesTool(Tool):
         "type": "object",
         "properties": {
             "limite": {"type": "integer", "description": "Máximo de mensajes a mostrar (default 10)."},
+            "contacto": {"type": "string", "description": "JID exacto del chat (opcional)."},
+            "texto": {"type": "string", "description": "Filtro de texto en el buffer observado."},
         },
     }
 
@@ -186,7 +206,12 @@ class WhatsAppMessagesTool(Tool):
         self._service = service
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        limite = int(kwargs.get("limite") or 10)
+        try:
+            limite = int(kwargs.get("limite") or 10)
+            if not 1 <= limite <= 200:
+                raise ValueError
+        except (TypeError, ValueError):
+            return ToolResult(False, error="Limite debe estar entre 1 y 200.")
         result = await self._service.ensure_running()
         if not result.success:
             return ToolResult(success=False, error=result.message)
@@ -194,22 +219,90 @@ class WhatsAppMessagesTool(Tool):
             data = await self._service.messages()
         except WhatsAppBridgeError as exc:
             return ToolResult(success=False, error=str(exc))
-        mensajes = data.get("messages", [])[-limite:]
+        mensajes = data.get("messages", [])
+        if kwargs.get("contacto"):
+            mensajes = [m for m in mensajes if m.get("from") == kwargs["contacto"]]
+        if kwargs.get("texto"):
+            mensajes = [m for m in mensajes if str(kwargs["texto"]).casefold() in str(m.get("text", "")).casefold()]
+        mensajes = mensajes[-limite:]
+        mensajes = [m for m in mensajes if not SecretScanner().contains_secret(str(m))]
         if not mensajes:
             return ToolResult(success=True, output="Sin mensajes entrantes recientes.")
         lineas = ["=== Mensajes de WhatsApp recientes ==="]
         for msg in mensajes:
             direccion = "→" if msg.get("fromMe") else "←"
-            lineas.append(f"{direccion} {msg.get('from', '?')}: {msg.get('text', '')}")
+            lineas.append(f"[{msg.get('id', '?')}] {direccion} {msg.get('from', '?')}: {msg.get('text', '')}")
         return ToolResult(success=True, output="\n".join(lineas))
 
 
-def build_whatsapp_tools(service: WhatsAppBridgeService) -> tuple[Tool, ...]:
+class WhatsAppMessageActionTool(Tool):
+    name = "gestionar_mensaje_whatsapp"
+    description = "Edita o solicita eliminar un mensaje PROPIO conocido por ID y chat, o marca leído uno recibido. Requiere sesión vinculada; WhatsApp puede rechazar por plazo/permisos. No opera mensajes ajenos ni inventa historial."
+    risk_level = RiskLevel.HIGH
+    input_schema = {"type": "object", "properties": {
+        "accion": {"type": "string", "enum": ["editar", "borrar", "leido"]},
+        "destinatario": {"type": "string"}, "id_mensaje": {"type": "string"}, "texto": {"type": "string"}},
+        "required": ["accion", "destinatario", "id_mensaje"]}
+
+    def __init__(self, service: WhatsAppBridgeService) -> None:
+        self.service = service
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        actions = {"editar": "edit", "borrar": "delete", "leido": "read"}
+        action = actions.get(kwargs.get("accion"))
+        if not action or not kwargs.get("destinatario") or not kwargs.get("id_mensaje") or (action == "edit" and not str(kwargs.get("texto", "")).strip()):
+            return ToolResult(False, error="Acción o parámetros de mensaje inválidos.")
+        start = await self.service.ensure_running()
+        if not start.success:
+            return ToolResult(False, error=start.message)
+        try:
+            result = await self.service.message_action(kwargs["destinatario"], kwargs["id_mensaje"], action, kwargs.get("texto", ""))
+            if not result.get("id"):
+                return ToolResult(False, error="WhatsApp no confirmó la operación.")
+            return ToolResult(True, output=result)
+        except WhatsAppBridgeError as exc:
+            return ToolResult(False, error=str(exc))
+
+
+class WhatsAppSendFileTool(Tool):
+    name = "enviar_archivo_whatsapp"
+    description = "Envía por WhatsApp un archivo local permitido de hasta 18 MB como documento, con destinatario y texto explícitos. Requiere confirmación y sesión vinculada."
+    risk_level = RiskLevel.HIGH
+    input_schema = {"type": "object", "properties": {
+        "destinatario": {"type": "string"}, "ruta": {"type": "string"}, "texto": {"type": "string"}}, "required": ["destinatario", "ruta"]}
+
+    def __init__(self, service: WhatsAppBridgeService, policy: FileAccessPolicy) -> None:
+        self.service, self.policy = service, policy
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        try:
+            path = self.policy.resolve(str(kwargs["ruta"]))
+            if not path.is_file() or not 0 < path.stat().st_size <= 18 * 1024 * 1024:
+                raise ValueError("Archivo inexistente, vacío o superior a 18 MB.")
+            if not str(kwargs.get("destinatario", "")).strip():
+                raise ValueError("Falta destinatario.")
+            data = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode("ascii")
+            start = await self.service.ensure_running()
+            if not start.success:
+                return ToolResult(False, error=start.message)
+            result = await self.service.send_file(kwargs["destinatario"], data, path.name,
+                            mimetypes.guess_type(path.name)[0] or "application/octet-stream", kwargs.get("texto", ""))
+            if not result.get("id"):
+                return ToolResult(False, error="WhatsApp no confirmó un ID de envío.")
+            return ToolResult(True, output=f"Archivo enviado: {path.name}; id={result['id']}.")
+        except (ValueError, OSError, WhatsAppBridgeError) as exc:
+            return ToolResult(False, error=str(exc))
+
+
+def build_whatsapp_tools(service: WhatsAppBridgeService, policy: FileAccessPolicy | None = None,
+                         workspace: Path | None = None) -> tuple[Tool, ...]:
     """Construye las tools de WhatsApp para un service dado (mismo patrón
     que `build_knowledge_tools`/`_google_tools`)."""
     return (
         WhatsAppStatusTool(service),
-        WhatsAppQrTool(service),
+        WhatsAppQrTool(service, workspace, policy),
         WhatsAppSendMessageTool(service),
         WhatsAppMessagesTool(service),
+        WhatsAppMessageActionTool(service),
+        WhatsAppSendFileTool(service, policy or FileAccessPolicy((workspace or Path.cwd(),))),
     )

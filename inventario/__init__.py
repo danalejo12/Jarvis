@@ -1,0 +1,1 @@
+"""Paquete para gestionar un inventario de productos."""

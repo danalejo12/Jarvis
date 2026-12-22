@@ -1,0 +1,11 @@
+{
+  "ram_total_gib": 15.717826843261719,
+  "ram_available_gib": 7.345607757568359,
+  "disk_free_gib": 589.0834999084473,
+  "gpu": {
+    "dedicated_total_gib": 4.0,
+    "dedicated_free_gib": 3.8720703125
+  },
+  "permitted": true,
+  "reasons": []
+}

@@ -1,0 +1,9 @@
+{
+  "focused_command": "python -m pytest <neural/router/provider/config/migrations/launcher/core tests> -q --tb=short",
+  "focused_result": "106 passed, 1 warning in 35.33s",
+  "full_command": "python -m pytest -q --tb=short",
+  "full_result": "2541 passed, 19 warnings in 418.56s",
+  "env_sha256_before": "AE107D7D153DC27B157494FD2AA56DB82D989F9DD773A4F5E5CD5621AB2D8C0C",
+  "env_sha256_after": "AE107D7D153DC27B157494FD2AA56DB82D989F9DD773A4F5E5CD5621AB2D8C0C",
+  "state": "local changes; no deployment; original model preserved"
+}

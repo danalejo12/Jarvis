@@ -1,8 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 from pathlib import Path
+import psutil
+
+
+async def _kill_owned_process_tree(proceso: asyncio.subprocess.Process) -> None:
+    """Solo el proceso creado por esta función y sus descendientes actuales."""
+    with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+        children = psutil.Process(proceso.pid).children(recursive=True)
+        for child in reversed(children):
+            with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                child.kill()
+    if proceso.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proceso.kill()
+    await proceso.wait()
 
 
 @dataclass(frozen=True)
@@ -46,12 +61,10 @@ async def run_subprocess(
         else:
             stdout, stderr = await proceso.communicate()
     except TimeoutError:
-        proceso.kill()
-        await proceso.wait()
+        await _kill_owned_process_tree(proceso)
         return ProcessResult(returncode=None, stdout="", stderr="", timed_out=True)
     except asyncio.CancelledError:
-        proceso.kill()
-        await proceso.wait()
+        await _kill_owned_process_tree(proceso)
         raise
 
     return ProcessResult(

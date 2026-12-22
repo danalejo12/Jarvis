@@ -1,0 +1,12 @@
+{
+  "source_hashes": {
+    "lab/phase3.py": "ccb4c4b19ea7754b9b73ad829a79b30293642529e5e0c33b383bfa5c824338e6",
+    "lab/objectives.py": "441330fbd1b54e6d50d2326b00aaf1353917e3eebe86050d5d4aed709eb09166",
+    "lab/train.py": "f97405a21fb8a8a4864ece590129d604300b387a20df226c47719e15ab7f0e0f",
+    "lab/code_checks.py": "d12b29a33734858167b5cd6476d59b2eeb1bcf69c9ce3614d172e99bacbcb073",
+    "lab/evaluate.py": "4ff0d33175dafdb0f6c3ca9cae7c113656446f547c09f008308a345a49a2409b",
+    "lab/evaluate_v2.py": "ac980f199dcf40a5ac350080d3814658a9535537a9f572d8e739f239a73eb387"
+  },
+  "frozen_before_evaluation": true,
+  "revision_note": "Lazy import of ExperienceStore limited to dataset preparation; fix before first model evaluation; tasks and training settings unchanged."
+}

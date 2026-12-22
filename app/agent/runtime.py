@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from app.agent.error_analyzer import ErrorAnalyzer
+from app.agent.llm_planning import check_step, draft_plan, step_prompt
 from app.agent.planner import Plan, PlanStep, PlanStepStatus, Planner
 from app.agent.recovery import RecoveryAction, RecoveryEngine
 from app.agent.store import TaskStore
@@ -14,6 +15,7 @@ from app.agent.verification import VerificationEngine
 from app.ai.jarvis_core import JarvisCore
 from app.application.events import Event, EventBus
 from app.core.logging_setup import get_logger
+from app.interfaces.llm_provider import LLMProvider
 
 log = get_logger("agent_runtime")
 
@@ -77,6 +79,7 @@ class AgentRuntime:
         error_analyzer: ErrorAnalyzer | None = None,
         recovery_engine: RecoveryEngine | None = None,
         verification_engine: VerificationEngine | None = None,
+        llm: LLMProvider | Callable[[], LLMProvider] | None = None,
     ) -> None:
         self._core_factory = core_factory
         self._events = event_bus
@@ -88,6 +91,11 @@ class AgentRuntime:
         self._error_analyzer = error_analyzer or ErrorAnalyzer()
         self._recovery = recovery_engine or RecoveryEngine()
         self._verification = verification_engine or VerificationEngine()
+        # Opcional: con un LLM, las solicitudes generales se planifican en
+        # pasos con criterio de terminado y cada paso se verifica.
+        # Puede ser una fábrica (se arma perezosamente la primera vez).
+        self._llm_source = llm
+        self._llm_cache: LLMProvider | None = None
         self._tasks: dict[str, Task] = {}
         self._running: dict[str, asyncio.Task] = {}
 
@@ -153,6 +161,7 @@ class AgentRuntime:
             task.plan = self._planner.create_plan(task.description)
             self._sync_pending_steps(task)
 
+        await self._maybe_llm_plan(task)
         task.started_at = _now()
         task.touch()
         self._save(task)
@@ -307,9 +316,13 @@ class AgentRuntime:
 
             self._wire_hooks(core, task)
             self._set_status(task, TaskStatus.EXECUTING)
+            primera_tool = len(task.tool_calls)
+            # Cada paso corre en un core fresco: en planes de varios pasos se le
+            # pasa el objetivo y lo que hicieron los pasos anteriores.
+            instruccion = step_prompt(plan, step) if step.done_when or len(plan.steps) > 1 else step.description
 
             try:
-                response = await core.think(step.description)
+                response = await core.think(instruccion)
             except WaitingForInputError as exc:
                 task.pending_question = exc.question
                 self._save(task)
@@ -336,6 +349,22 @@ class AgentRuntime:
 
             step.result = response
 
+            llm = self._resolve_llm() if step.done_when else None
+            if llm is not None:
+                evidencia = [r.result for r in task.tool_calls[primera_tool:] if r.result]
+                revision = await check_step(llm, plan, step, response, evidencia)
+                self._publish("plan.step_checked", task, step_id=step.id, ok=revision.ok, reason=revision.reason)
+                if not revision.ok:
+                    step.error = revision.reason
+                    task.errors.append(f"Paso '{step.title}' sin cumplir: {revision.reason}")
+                    self._save(task)
+                    if self._check_loop_or_retries(task, step):
+                        step.status = PlanStepStatus.FAILED
+                        self._publish("plan.step_failed", task, step_id=step.id, error=step.error)
+                        return "abort"
+                    continue
+                step.error = None
+
             if step.title == _RETEST_STEP_TITLE and self._retest_shows_failures(task):
                 recovered = await self._recover_from_failed_retest(task, plan, step)
                 if recovered == "abort":
@@ -353,6 +382,40 @@ class AgentRuntime:
             self._save(task)
             self._publish("plan.step_completed", task, step_id=step.id, title=step.title)
             return "ok"
+
+    def _resolve_llm(self) -> LLMProvider | None:
+        if self._llm_cache is None and self._llm_source is not None:
+            if isinstance(self._llm_source, LLMProvider):
+                self._llm_cache = self._llm_source
+            else:
+                try:
+                    self._llm_cache = self._llm_source()
+                except Exception:  # noqa: BLE001 — sin LLM se degrada al plan de un paso
+                    log.warning("No se pudo preparar el LLM de planificación", exc_info=True)
+                    self._llm_source = None
+        return self._llm_cache
+
+    async def _maybe_llm_plan(self, task: Task) -> None:
+        """Reemplaza el plan genérico de UN paso (solicitudes que no son
+        corregir/construir código) por un plan del LLM con criterios de
+        terminado. Solo antes de empezar: nunca replanifica una tarea en curso."""
+        plan = task.plan
+        if self._llm_source is None or plan is None or task.started_at is not None:
+            return
+        if len(plan.steps) != 1 or plan.steps[0].attempts or plan.steps[0].done_when:
+            return
+        if plan.steps[0].description != task.description:
+            return  # plan determinístico real (debug/build), no el genérico
+        llm = self._resolve_llm()
+        if llm is None:
+            return
+        nuevo = await draft_plan(llm, task.description)
+        if nuevo is None:
+            return
+        task.plan = nuevo
+        self._sync_pending_steps(task)
+        self._save(task)
+        self._publish("plan.created", task, goal=nuevo.goal, steps=len(nuevo.steps))
 
     def _check_loop_or_retries(self, task: Task, step: PlanStep) -> bool:
         """Devuelve `True` si hay que abortar el paso (loop detectado o

@@ -84,6 +84,14 @@ class Settings:
 
     headroom_enabled: bool = True
 
+    # Agente: cuántas rondas de herramientas puede encadenar un turno antes
+    # de pedirle al modelo un cierre, y cuánto puede durar una tarea larga.
+    max_tool_iterations: int = 25
+    # Modelo del proveedor primario para tareas largas (plan, pasos y
+    # verificación). Vacío = el mismo modelo que el chat.
+    agent_model: str = ""
+    task_timeout_seconds: float = 1800.0
+
     telegram_bot_token: str = ""
     telegram_allowed_users: tuple[int, ...] = ()
 
@@ -100,6 +108,8 @@ class Settings:
     # que es exactamente el comportamiento anterior a esta fase.
     memory_semantic_enabled: bool = False
     active_project: str = ""
+    learning_enabled: bool = False
+    ollama_allow_external_fallback: bool = False
 
     # Voice Intelligence (Fase 5): con esto en true, la GUI prende la
     # escucha continua (el mismo modo del botón de micrófono — sin wake
@@ -163,6 +173,10 @@ class Settings:
     # que lo pidan) — este puerto es solo la boca por la que JARVIS habla
     # con el proceso Node en la misma máquina.
     whatsapp_bridge_port: int = 8650
+
+    # MCP: JSON local con servidores stdio. Si no existe, no se inicia ning\u00fan
+    # proceso externo. Las credenciales deben referenciar variables de entorno.
+    mcp_config_path: Path = Path("config/mcp_servers.json")
 
 
 def _resolve_path(raw: str) -> Path:
@@ -269,12 +283,17 @@ def load_settings(env_file: Path | None = None) -> Settings:
         start_minimized=_parse_bool("START_MINIMIZED", False),
         confirmation_timeout_seconds=float(os.getenv("CONFIRMATION_TIMEOUT_SECONDS", "120")),
         headroom_enabled=_parse_bool("HEADROOM_ENABLED", True),
+        max_tool_iterations=max(1, int(os.getenv("MAX_TOOL_ITERATIONS", "25"))),
+        agent_model=os.getenv("AGENT_MODEL", "").strip(),
+        task_timeout_seconds=float(os.getenv("TASK_TIMEOUT_SECONDS", "1800")),
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
         telegram_allowed_users=tuple(
             int(uid.strip()) for uid in os.getenv("TELEGRAM_ALLOWED_USERS", "").split(",") if uid.strip()
         ),
         memory_semantic_enabled=_parse_bool("MEMORY_SEMANTIC_ENABLED", False),
         active_project=os.getenv("ACTIVE_PROJECT", "").strip(),
+        learning_enabled=_parse_bool("LEARNING_ENABLED", False),
+        ollama_allow_external_fallback=_parse_bool("OLLAMA_ALLOW_EXTERNAL_FALLBACK", False),
         voice_auto_listen=_parse_bool("VOICE_AUTO_LISTEN", False),
         camera_enabled=_parse_bool("CAMERA_ENABLED", False),
         camera_index=int(os.getenv("CAMERA_INDEX", "0")),
@@ -286,4 +305,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         server_port=int(os.getenv("SERVER_PORT", "8642")),
         server_autostart=_parse_bool("SERVER_AUTOSTART", True),
         whatsapp_bridge_port=int(os.getenv("WHATSAPP_BRIDGE_PORT", "8650")),
+        mcp_config_path=_resolve_path(os.getenv("MCP_CONFIG_PATH", "config/mcp_servers.json")),
     )

@@ -1,0 +1,13 @@
+{
+  "ram_total_gib": 15.717826843261719,
+  "ram_available_gib": 4.758106231689453,
+  "disk_free_gib": 578.7683067321777,
+  "gpu": {
+    "dedicated_total_gib": 4.0,
+    "dedicated_free_gib": 2.4130859375
+  },
+  "permitted": true,
+  "reasons": [],
+  "actual_probe_passed": true,
+  "cuda_peak_bytes": 1710641664
+}

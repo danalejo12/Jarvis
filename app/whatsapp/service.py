@@ -12,6 +12,8 @@ import asyncio
 import os
 import shutil
 import subprocess
+import secrets
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,16 @@ from app.whatsapp.client import WhatsAppBridgeClient
 _DEFAULT_PORT = 8650
 _DEFAULT_HEALTH_TRIES = 10
 _DEFAULT_HEALTH_DELAY = 0.25
+_SHARED_SERVICES: dict[int, "WhatsAppBridgeService"] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def get_whatsapp_service(port: int = _DEFAULT_PORT) -> "WhatsAppBridgeService":
+    """Chat, workflows and automations share one authenticated local bridge."""
+    with _SHARED_LOCK:
+        if port not in _SHARED_SERVICES:
+            _SHARED_SERVICES[port] = WhatsAppBridgeService(port=port)
+        return _SHARED_SERVICES[port]
 
 
 @dataclass(frozen=True)
@@ -63,7 +75,8 @@ class WhatsAppBridgeService:
         self._host = host
         self._bridge_dir = (bridge_dir or _find_bridge_dir()).resolve()
         self._node_bin = node_bin or _find_node_bin()
-        self._client = client or WhatsAppBridgeClient(host, port)
+        self._bridge_token = secrets.token_urlsafe(32)
+        self._client = client or WhatsAppBridgeClient(host, port, token=self._bridge_token)
         self._health_tries = max(1, health_tries)
         self._health_delay = health_delay
         self._proc: subprocess.Popen | None = None
@@ -105,6 +118,7 @@ class WhatsAppBridgeService:
             env = os.environ.copy()
             env["PORT"] = str(self._port)
             env["AUTH_DIR"] = str(self._bridge_dir / "auth")
+            env["WHATSAPP_BRIDGE_TOKEN"] = self._bridge_token
             self._proc = subprocess.Popen(
                 [self._node_bin, str(self._bridge_dir / "bridge.js")],
                 cwd=str(self._bridge_dir),
@@ -159,6 +173,12 @@ class WhatsAppBridgeService:
 
     async def logout(self) -> dict[str, Any]:
         return await self._client.logout()
+
+    async def message_action(self, to: str, identifier: str, action: str, text: str = "") -> dict[str, Any]:
+        return await self._client.message_action(to, identifier, action, text)
+
+    async def send_file(self, to: str, data: str, filename: str, mimetype: str, caption: str = "") -> dict[str, Any]:
+        return await self._client.send_file(to, data, filename, mimetype, caption)
 
     # --- privados ------------------------------------------------------------------
 

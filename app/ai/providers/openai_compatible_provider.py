@@ -9,6 +9,14 @@ from openai import AsyncOpenAI
 from app.interfaces.llm_provider import LLMProvider, LLMResponse, Message, ToolCall
 
 DEFAULT_MAX_TOKENS = 4096
+REASONING_MIN_COMPLETION_TOKENS = 16000
+_REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+
+
+def uses_completion_tokens(model: str) -> bool:
+    """Modelos de razonamiento de OpenAI: usan `max_completion_tokens`."""
+    nombre = model.lower().split("/")[-1]
+    return nombre.startswith(_REASONING_MODEL_PREFIXES)
 
 
 class OpenAICompatibleProvider(LLMProvider):
@@ -38,11 +46,13 @@ class OpenAICompatibleProvider(LLMProvider):
         for message in messages:
             wire_messages.extend(self._to_openai_messages(message))
 
-        kwargs: dict[str, Any] = {
-            "model": self._model,
-            "max_tokens": self._max_tokens,
-            "messages": wire_messages,
-        }
+        kwargs: dict[str, Any] = {"model": self._model, "messages": wire_messages}
+        if uses_completion_tokens(self._model):
+            # gpt-5/o-series rechazan `max_tokens` y gastan parte del presupuesto
+            # razonando: sin margen devuelven respuestas vacías.
+            kwargs["max_completion_tokens"] = max(self._max_tokens, REASONING_MIN_COMPLETION_TOKENS)
+        else:
+            kwargs["max_tokens"] = self._max_tokens
         if tools:
             kwargs["tools"] = [
                 {

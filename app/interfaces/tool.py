@@ -30,6 +30,9 @@ class Tool(ABC):
     description: str
     risk_level: RiskLevel
     input_schema: dict[str, Any]
+    # Live observations can legitimately poll changing state in one turn.
+    # One-shot operations and denied calls must not be repeated implicitly.
+    repeatable_observation: bool = False
 
     def risk_for(self, parameters: dict[str, Any]) -> RiskLevel:
         """Permite que una operacion concreta eleve el riesgo de la tool."""

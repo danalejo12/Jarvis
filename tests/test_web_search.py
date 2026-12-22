@@ -80,7 +80,7 @@ class TestWebSearch:
         with patch("app.web.search._HAS_DDG", False):
             result = web_search("test")
         assert not result.available
-        assert "DuckDuckGo no disponible" in result.error
+        assert "Búsqueda web no disponible" in result.error
 
     def test_search_respects_max_results(self):
         mock_results = [{"title": f"R{i}", "href": f"https://r{i}.com", "body": ""} for i in range(5)]

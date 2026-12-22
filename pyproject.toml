@@ -8,6 +8,8 @@ dependencies = [
     "anthropic>=0.69.0",
     "google-genai>=1.0.0",
     "openai>=1.0.0",
+    "httpx>=0.27.0",
+    "jsonschema>=4.18",
     "faster-whisper>=1.0.0",
     "pyttsx3>=2.90",
     "sounddevice>=0.5.0",
@@ -20,8 +22,11 @@ dependencies = [
     "pywebview>=5.0.0",
     "edge-tts>=7.0.0",
     "pillow>=10.0.0",
+    "qrcode>=8.0",
     "pystray>=0.19.0; sys_platform == 'win32'",
     "tzdata>=2025.1",
+    "mcp>=2.1.0",
+    "python-telegram-bot>=22.0",
 ]
 
 [project.optional-dependencies]
@@ -49,7 +54,12 @@ semantic = [
 # fuentes. Sin ellas, JARVIS no puede buscar en internet ni hacer research.
 web = [
     "httpx>=0.27.0",
-    "duckduckgo-search>=7.0",
+    # `duckduckgo-search` fue renombrado a `ddgs` y dejó de devolver resultados.
+    "ddgs>=9.0",
+]
+# Visualizaciones para `ejecutar_codigo` (gráficos que se envían por Telegram).
+code = [
+    "matplotlib>=3.8",
 ]
 # Gmail + Google Calendar. Opcionales: sin ellas, esas tools no se
 # registran (degradación graciosa, mismo patrón que `web`). Requiere

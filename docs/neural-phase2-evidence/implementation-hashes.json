@@ -1,0 +1,8 @@
+{
+  "lab/train.py": "6f1af806509c6f948c3af6dcb15be468b8aadfd13be76f2293316df97ef25938",
+  "lab/resources.py": "4a5e07d7a59c18c2ac7e6f91820199be5b4525a34cdf0b804ab3a09325ed9170",
+  "lab/corpus.py": "853eeebb65fae427c24be53e4dca6561dd73b95d9b1451c4837f26053ef7fa6e",
+  "lab/promotion.py": "53757e6290f4189eb83a9afcd1736498d065cfced6d03ca806a43d6f4ee6c4a4",
+  "app/learning/datasets.py": "e76886127d98852451890de3c3228c2f6fdd90d46e79b76f1f9f6763a71c657b",
+  "app/learning/validation.py": "53becd1082fdbf87ddc1e2692d59cbc82f5f17bfc750614806fdd40ab2e1af8a"
+}

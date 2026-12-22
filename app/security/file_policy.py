@@ -12,13 +12,18 @@ if TYPE_CHECKING:
 class FileAccessPolicy:
     """Allow-list canonical de rutas que las tools de archivo pueden tocar."""
 
-    _SENSITIVE_NAMES = {".env", "id_rsa", "id_ed25519", "credentials", "credentials.json"}
-    _SENSITIVE_PARTS = {".ssh", "appdata", "system32", "program files", "program files (x86)"}
+    _SENSITIVE_NAMES = {".env", "id_rsa", "id_ed25519", "credentials", "credentials.json",
+                        "google_token.json", "outlook_token.json"}
+    _SENSITIVE_PARTS = {".ssh", ".credentials", "appdata", "system32", "program files", "program files (x86)"}
 
-    def __init__(self, allowed_roots: tuple[Path, ...]) -> None:
+    def __init__(self, allowed_roots: tuple[Path, ...], *, protected_paths: tuple[Path, ...] = ()) -> None:
         if not allowed_roots:
             raise ValueError("FileAccessPolicy requiere al menos un directorio permitido.")
         self._roots = tuple(root.expanduser().resolve() for root in allowed_roots)
+        self._protected = tuple(path.expanduser().resolve() for path in protected_paths)
+
+    def protecting(self, *paths: Path) -> "FileAccessPolicy":
+        return FileAccessPolicy(self._roots, protected_paths=self._protected + tuple(paths))
 
     @classmethod
     def full_disk(cls) -> "FileAccessPolicy":
@@ -36,9 +41,11 @@ class FileAccessPolicy:
         esta política a partir de `Settings` (main.py, `JarvisWindow`) — así
         `full_disk_access` se respeta en todos lados con un solo `if`, no
         cuatro copias que se puedan desincronizar."""
-        if settings.full_disk_access:
-            return cls.full_disk()
-        return cls((settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
+        policy = cls.full_disk() if settings.full_disk_access else cls(
+            (settings.workspace_path, settings.obsidian_vault_path, *settings.documents_allowed_paths))
+        sensitive = tuple(path for path in (getattr(settings, "google_credentials_path", None),
+                                           getattr(settings, "google_token_path", None)) if path is not None)
+        return policy.protecting(*sensitive)
 
     @property
     def allowed_roots(self) -> tuple[Path, ...]:
@@ -55,6 +62,8 @@ class FileAccessPolicy:
         path = Path(raw_path).expanduser()
         # resolve(strict=False) normaliza '..' y sigue enlaces existentes.
         resolved = path.resolve(strict=False)
+        if any(resolved == protected or resolved.is_relative_to(protected) for protected in self._protected):
+            raise PermissionError("La ruta solicitada pertenece a credenciales de integración.")
         if resolved.name.lower() in self._SENSITIVE_NAMES:
             raise PermissionError("La ruta solicitada pertenece a una ubicacion sensible.")
         root = next((r for r in self._roots if _is_relative_to(resolved, r)), None)
@@ -68,6 +77,9 @@ class FileAccessPolicy:
         # entera) se bloquea siempre — nunca queda a merced de si la ruta ya
         # estaba "permitida".
         relativa = resolved.relative_to(root)
+        lowered = [part.lower() for part in resolved.parts]
+        if any(lowered[i:i + 2] == ["whatsapp", "auth"] for i in range(len(lowered) - 1)):
+            raise PermissionError("La sesión de WhatsApp es una ubicación sensible.")
         if any(part.lower() in self._SENSITIVE_PARTS for part in relativa.parts):
             raise PermissionError("La ruta solicitada pertenece a una ubicacion sensible.")
         return resolved

@@ -66,6 +66,10 @@ def _dict_to_message(d: dict[str, Any]) -> Message:
 
 
 def compress_context(messages: list[Message], model: str = "gpt-4o") -> list[Message]:
+    if any(m.user_request is not None or m.is_control for m in messages):
+        # Local reference budgeting requires the exact original request and
+        # its boundary. Do not let a generic compressor rewrite either.
+        return messages
     if not _HEADROOM_AVAILABLE:
         log.debug("Headroom no instalado — sin compresión.")
         return messages

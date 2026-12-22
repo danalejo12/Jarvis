@@ -1,0 +1,4 @@
+{"step": 1, "train_loss": 3.945740431547165, "validation_loss": 7.162325382232666, "elapsed_seconds": 25.436999999918044}
+{"step": 2, "train_loss": 3.3013990819454193, "validation_loss": 5.276434302330017, "elapsed_seconds": 41.811999999918044}
+{"step": 3, "train_loss": 3.7775650024414062, "validation_loss": 2.78213369846344, "elapsed_seconds": 59.186999999918044}
+{"step": 4, "train_loss": 0.9033182375133038, "validation_loss": 1.596927136182785, "elapsed_seconds": 82.32799999997951}

@@ -1,100 +1,102 @@
 <!DOCTYPE html>
 <html lang="es">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>J.A.R.V.I.S. — Dashboard</title>
-<link rel="stylesheet" href="static/style.css" />
-</head>
-<body data-theme="jarvis" class="state-idle">
-
-<div class="grid-bg"></div>
-<div class="vignette"></div>
-
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="color-scheme" content="dark" /><title>JARVIS · Tu espacio de trabajo</title><link rel="stylesheet" href="static/style.css?v=workspace-4" />
+<script>
+/* Abierto desde el disco (file:///…/index.html): sin servidor no hay estilos
+   (la ruta relativa apunta a static/static/) ni conexión. Se cargan los
+   estilos locales y se busca el servidor de JARVIS para redirigir a él. */
+(function () {
+  if (location.protocol !== "file:") return;
+  document.write('<link rel="stylesheet" href="style.css" />');
+  var SERVER = "http://127.0.0.1:8642/";
+  function probe() {
+    fetch(SERVER + "api/health", { mode: "no-cors", cache: "no-store" })
+      .then(function () { location.replace(SERVER); })
+      .catch(function () { setTimeout(probe, 3000); });
+  }
+  window.JARVIS_FILE_MODE = true;
+  document.addEventListener("DOMContentLoaded", function () {
+    var aviso = document.createElement("div");
+    aviso.className = "file-mode-banner";
+    aviso.setAttribute("role", "alert");
+    aviso.innerHTML = "<strong>JARVIS está apagado.</strong> Esta página es solo el archivo de la interfaz. "
+      + "Abre <b>Iniciar JARVIS</b> (o ejecuta <code>python main.py --server</code>) y esta ventana se conectará sola. "
+      + "Dirección de la interfaz: <a href='" + SERVER + "'>" + SERVER + "</a>";
+    document.body.prepend(aviso);
+    probe();
+  });
+})();
+</script></head>
+<body data-theme="jarvis" class="state-offline">
+<a class="skip-link" href="#chatInput">Ir al mensaje</a>
 <header class="topbar">
-  <div class="brand">
-    <span class="brand-mark">◈</span>
-    <span class="brand-text">J.A.R.V.I.S.</span>
-  </div>
+  <a class="brand" href="#" aria-label="JARVIS, inicio"><span class="brand-mark" aria-hidden="true">◈</span><span>JARVIS<small>ASISTENTE PERSONAL</small></span></a>
   <div class="topbar-right">
-    <button type="button" class="theme-btn" id="themeBtn" title="Cambiar tema">
-      <span class="theme-icon">◐</span><span id="themeLabel">Jarvis</span>
-    </button>
-    <div class="conn-dot" id="connDot" title="Desconectado"></div>
-    <div class="status-chip" id="statusChip">
-      <span class="status-dot"></span>
-      <span id="statusText">CONECTANDO</span>
-    </div>
+    <div class="status-chip" id="statusChip" role="status"><span class="conn-dot" id="connDot" aria-hidden="true"></span><span id="statusText">Conectando…</span></div>
+    <button type="button" class="icon-btn" id="voiceToggle" aria-label="Activar voz de las respuestas" aria-pressed="false" title="Voz de las respuestas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
+    <button type="button" class="theme-btn" id="themeBtn" title="Cambiar tema"><span aria-hidden="true">◐</span><span id="themeLabel">Jarvis</span></button>
+    <button type="button" class="icon-btn mobile-panel-btn" id="panelToggle" aria-label="Abrir panel de conexiones y actividad" aria-controls="workspacePanel" aria-expanded="false">☰</button>
   </div>
 </header>
-
+<div class="connection-banner" id="reconnectOverlay" role="status" hidden>
+  <span class="connection-symbol" aria-hidden="true">↻</span>
+  <div><strong id="reconnectText">Reconectando con JARVIS…</strong><span>Tu borrador sigue aquí. Reintentamos la conexión automáticamente.</span></div>
+  <button type="button" class="text-btn" id="retryConnection">Reintentar</button><details><summary>Detalles</summary><span id="reconnectDiag"></span></details>
+</div>
 <main class="stage">
-  <section class="brain-panel">
-    <canvas id="brain" width="520" height="520"></canvas>
-    <div class="brain-label">
-      <span class="brain-state" id="brainState">CONECTANDO</span>
-      <span class="brain-sub" id="brainSub">iniciando servidor…</span>
+  <aside class="workspace-rail" aria-label="Espacio de trabajo">
+    <button type="button" class="new-chat-btn" id="newChatBtn"><span aria-hidden="true">＋</span> Nueva conversación</button>
+    <div class="rail-label">TU ESPACIO</div>
+    <nav class="workspace-nav" aria-label="Navegación principal">
+      <button type="button" class="nav-btn active" id="conversationNav"><span aria-hidden="true">◫</span> Conversación</button>
+      <button type="button" class="nav-btn" data-open-panel="connections"><span aria-hidden="true">⌘</span> Conexiones</button>
+      <button type="button" class="nav-btn" data-open-panel="activity"><span aria-hidden="true">↗</span> Actividad</button>
+      <button type="button" class="nav-btn" data-open-panel="system"><span aria-hidden="true">⚙</span> Sistema</button>
+    </nav>
+    <section class="memory-shortcut"><span class="rail-label">MEMORIA PERSISTENTE</span><h2>Tu cerebro en Obsidian</h2><p>Notas, fuentes consultadas y acciones de JARVIS.</p><a class="text-btn" id="openBrainLink" hidden>Ver cerebro ↗</a><button type="button" class="text-btn" id="brainSetupBtn">Ver cómo abrirlo ↗</button></section>
+    <section class="brain-panel" aria-label="Estado del asistente"><canvas id="brain" width="240" height="200" aria-hidden="true"></canvas><div class="brain-label"><span class="brain-state" id="brainState">Conectando…</span><span class="brain-sub" id="brainSub">Preparando tu espacio</span></div></section>
+    <div class="rail-footer"><span class="rail-label">MOTOR ACTUAL</span><span id="providerLabel">Esperando conexión</span></div>
+  </aside>
+  <section class="chat-panel" aria-labelledby="conversationTitle">
+    <div class="chat-header"><div><span class="eyebrow">ESPACIO DE TRABAJO</span><h1 id="conversationTitle">Conversación</h1></div><div class="chat-header-actions"><button type="button" class="text-btn mobile-new-chat" id="mobileNewChatBtn">＋ Nueva</button><button type="button" class="text-btn" data-open-panel="connections">Conexiones ↗</button></div></div>
+    <div class="model-alert" id="modelAlert" role="status" hidden></div>
+    <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions" tabindex="0">
+      <section class="welcome" id="welcomePanel">
+        <span class="welcome-mark" aria-hidden="true">◈</span><span class="eyebrow">MENOS PASOS. MÁS HECHO.</span>
+        <h2>¿Qué hacemos hoy?</h2><p>Cuéntame el resultado que necesitas.<br />Podemos trabajar con tus documentos, fotos y memoria.</p>
+        <div class="starter-grid">
+          <button type="button" class="starter-card" data-prompt="Quiero crear un documento. Ayúdame a definir su contenido y formato."><span class="starter-icon" aria-hidden="true">▤</span><strong>Crear un documento</strong><span>De una idea a un archivo</span><span class="starter-arrow" aria-hidden="true">↗</span></button>
+          <button type="button" class="starter-card" data-prompt="Quiero editar una fotografía. Te adjuntaré la imagen y te diré el resultado que busco."><span class="starter-icon" aria-hidden="true">▧</span><strong>Editar una foto</strong><span>Adjunta una imagen y elige cambios</span><span class="starter-arrow" aria-hidden="true">↗</span></button>
+          <button type="button" class="starter-card" data-prompt="Diagnostica mis integraciones y dime qué falta para trabajar con mi correo y WhatsApp."><span class="starter-icon" aria-hidden="true">⌘</span><strong>Conectar mis cuentas</strong><span>Correo y WhatsApp, paso a paso</span><span class="starter-arrow" aria-hidden="true">↗</span></button>
+          <button type="button" class="starter-card" data-prompt="Consulta mi memoria de Obsidian y muéstrame qué conoces sobre mis objetivos y preferencias."><span class="starter-icon" aria-hidden="true">✧</span><strong>Consultar mi memoria</strong><span>Continúa desde lo que ya sabes</span><span class="starter-arrow" aria-hidden="true">↗</span></button>
+        </div>
+      </section>
     </div>
+    <button type="button" class="jump-latest" id="jumpLatest" hidden>↓ Ir a lo más reciente</button>
+    <div class="working-bar" id="workingBar" role="status" hidden><span class="working-dot" aria-hidden="true"></span><span id="workingText">JARVIS está trabajando…</span><button type="button" class="text-btn" id="stopBtn">Detener</button></div>
+    <div class="voice-hint" id="voiceHint" role="status" hidden></div>
+    <form class="composer" id="inputRow" autocomplete="off">
+      <div class="attachment-preview" id="attachmentPreview" hidden><img id="attachmentThumb" alt="Vista previa del archivo adjunto" hidden /><div><strong id="attachmentName"></strong><span id="attachmentSize"></span></div><button type="button" class="icon-btn" id="removeAttachment" aria-label="Quitar archivo adjunto">×</button></div>
+      <label class="sr-only" for="chatInput">Mensaje para JARVIS</label><textarea id="chatInput" rows="1" maxlength="24000" placeholder="Escribe lo que necesitas, o arrastra un archivo aquí…" aria-describedby="composerHint"></textarea>
+      <div class="composer-controls"><div class="composer-tools">
+        <button type="button" class="icon-btn" id="attachBtn" title="Adjuntar imagen o documento" aria-label="Adjuntar imagen o documento"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9" /></svg></button>
+        <input type="file" id="attachmentFile" hidden accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.xlsx,.csv,.txt,.md,.py,.js,.json,.html" />
+        <button type="button" class="tool-btn" id="screenScanBtn" title="Analizar la pantalla actual"><span aria-hidden="true">▣</span><span class="tool-label">Pantalla</span></button>
+        <button type="button" class="tool-btn" id="cameraScanBtn" title="Analizar la cámara"><span aria-hidden="true">◉</span><span class="tool-label">Cámara</span></button>
+        <button type="button" class="icon-btn" id="micBtn" aria-label="Grabar un mensaje de voz" aria-pressed="false" title="Pulsa para empezar o terminar la grabación"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg></button>
+      </div><button type="submit" class="send-btn" id="sendBtn" aria-label="Enviar mensaje" title="Enviar mensaje" disabled><span>Enviar</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+    </form><div class="composer-footnote" id="composerHint">Enter para enviar · Shift + Enter para una nueva línea · Adjuntos hasta 20 MB</div>
   </section>
-
-  <section class="chat-panel">
-    <div class="chat-log" id="chatLog" aria-live="polite">
-      <div class="empty-hint">Enviale un mensaje a JARVIS…</div>
-    </div>
-
-    <div class="voice-hint" id="voiceHint" hidden></div>
-
-    <form class="input-row" id="inputRow" autocomplete="off">
-      <input type="text" id="chatInput" placeholder="Escribí un mensaje o mantené el micrófono para hablar…" />
-      <button type="button" class="mic-btn" id="micBtn" title="Mantené el botón para hablar">
-        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
-      </button>
-      <button type="submit" class="send-btn" title="Enviar">
-        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 20.5 22 12 3 3.5v6.6L15 12 3 13.9z"/></svg>
-      </button>
-    </form>
-  </section>
-
-  <aside class="side-panel">
-    <h3 class="panel-title">Estado del sistema</h3>
-    <div class="config-card" id="configCard">
-      <div class="empty-hint">Sin datos todavía.</div>
-    </div>
-    <h3 class="panel-title">Actividad</h3>
-    <div class="activity-feed" id="activityFeed">
-      <div class="empty-hint">Sin actividad.</div>
-    </div>
+  <button type="button" class="panel-shade" id="panelShade" hidden aria-label="Cerrar panel"></button>
+  <aside class="side-panel" id="workspacePanel" aria-label="Conexiones, actividad y sistema">
+    <div class="side-heading"><div><span class="eyebrow">A TU ALCANCE</span><h2>Panel de trabajo</h2></div><button type="button" class="icon-btn panel-close" id="panelClose" aria-label="Cerrar panel">×</button></div>
+    <div class="panel-tabs" role="tablist" aria-label="Panel de trabajo"><button type="button" id="tabConnections" role="tab" aria-controls="panelConnections" aria-selected="true" data-tab="connections">Conexiones</button><button type="button" id="tabActivity" role="tab" aria-controls="panelActivity" aria-selected="false" tabindex="-1" data-tab="activity">Actividad</button><button type="button" id="tabSystem" role="tab" aria-controls="panelSystem" aria-selected="false" tabindex="-1" data-tab="system">Sistema</button></div>
+    <section class="panel-content" id="panelConnections" role="tabpanel" aria-labelledby="tabConnections"><p class="panel-intro">Prepara tus herramientas para trabajar desde una sola conversación.</p><div id="handsCard"><div class="empty-hint">Comprobando configuración…</div></div><button type="button" class="text-btn refresh-btn" id="refreshHands">↻ Actualizar estado</button><div class="panel-tip"><span aria-hidden="true">✧</span><p>JARVIS te pedirá autorización antes de enviar mensajes o ejecutar cambios que la requieran.</p></div></section>
+    <section class="panel-content" id="panelActivity" role="tabpanel" aria-labelledby="tabActivity" hidden><p class="panel-intro">Sigue las herramientas y sus resultados durante la conversación.</p><div class="activity-feed" id="activityFeed"><div class="empty-hint">Las acciones de JARVIS aparecerán aquí.</div></div></section>
+    <section class="panel-content" id="panelSystem" role="tabpanel" aria-labelledby="tabSystem" hidden><h3 class="panel-title">Configuración actual</h3><div class="config-card" id="configCard"><div class="empty-hint">Esperando datos del servidor.</div></div><h3 class="panel-title">Negocio</h3><div class="business-card" id="businessCard"><div class="empty-hint">Cargando métricas registradas…</div></div></section>
   </aside>
 </main>
-
-<!-- Modal de confirmación -->
-<div class="modal-backdrop" id="confirmBackdrop" hidden>
-  <div class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
-    <div class="confirm-header">
-      <span class="confirm-title" id="confirmTitle">Confirmación</span>
-      <span class="risk-badge" id="riskBadge" hidden>RIESGO MEDIO</span>
-    </div>
-    <div class="confirm-message" id="confirmMessage"></div>
-    <div class="confirm-details" id="confirmDetails" hidden></div>
-    <div class="confirm-params" id="confirmParams" hidden></div>
-    <div class="confirm-actions">
-      <button type="button" class="btn-no" id="confirmNo">No</button>
-      <button type="button" class="btn-yes" id="confirmYes">Sí</button>
-    </div>
-  </div>
-</div>
-
-<!-- Overlay de reconexión -->
-<div class="reconnect-overlay" id="reconnectOverlay" hidden>
-  <div class="reconnect-card">
-    <div class="boot-spinner"></div>
-    <div class="reconnect-text" id="reconnectText">RECONECTANDO…</div>
-    <div class="reconnect-diag" id="reconnectDiag" style="font-size:12px;color:#8aa;margin-top:8px;word-break:break-all;max-width:420px"></div>
-  </div>
-</div>
-
-<div class="toast" id="toast" hidden></div>
-
-<script src="static/app.js"></script>
-</body>
-</html>
+<div class="modal-backdrop" id="confirmBackdrop" hidden><div class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage" tabindex="-1"><div class="confirm-header"><span class="eyebrow">REVISA ANTES DE CONTINUAR</span><span class="risk-badge" id="riskBadge" hidden></span></div><h2 id="confirmTitle">Confirmación</h2><div class="confirm-message" id="confirmMessage"></div><div class="confirm-details" id="confirmDetails" hidden></div><details class="confirm-parameters" id="confirmParameters" hidden><summary>Ver parámetros de la acción</summary><div class="confirm-params" id="confirmParams"></div></details><div class="confirm-actions"><button type="button" class="btn-no" id="confirmNo">Cancelar</button><button type="button" class="btn-yes" id="confirmYes">Autorizar acción</button></div></div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="static/chat-format.js?v=workspace-4"></script><script src="static/app.js?v=workspace-4"></script>
+</body></html>

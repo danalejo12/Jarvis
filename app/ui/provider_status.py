@@ -48,7 +48,8 @@ def build_provider_status(settings: Settings, router: ModelRouter | None) -> lis
     reporte = router.status_report() if router is not None else {}
 
     filas: list[dict] = []
-    for provider_id in ALL_PROVIDER_IDS:
+    ids = ("ollama",) if settings.llm_provider == "ollama" and not settings.ollama_allow_external_fallback else ALL_PROVIDER_IDS
+    for provider_id in ids:
         if provider_id not in configurados:
             filas.append(
                 {

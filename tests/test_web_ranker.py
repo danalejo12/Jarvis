@@ -11,6 +11,9 @@ class TestRankSource:
     def test_gov_domain(self):
         assert rank_source("https://www.whitehouse.gov/briefing") == 1.0
 
+    def test_colombian_gov_domain(self):
+        assert rank_source("https://www.dane.gov.co/estadisticas") == 1.0
+
     def test_edu_domain(self):
         assert rank_source("https://www.stanford.edu/research") == 1.0
 

@@ -1,0 +1,11 @@
+{
+  "samples": 624,
+  "sampling_seconds": 0.5,
+  "process_peak_rss_bytes": 1623732224,
+  "system_min_available_bytes": 2960969728,
+  "gpu_peak_used_mib": 3191,
+  "gpu_peak_utilization_percent": 88,
+  "gpu_measurement_scope": "whole dedicated GPU; may include other applications",
+  "torch_peak_allocated_bytes": 2485743616,
+  "torch_peak_reserved_bytes": 3181379584
+}

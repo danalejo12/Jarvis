@@ -1,0 +1,2 @@
+{"observed_at": "2026-11-11T00:50:51.606024+00:00", "telegram": "running", "busy": false, "provider": "ollama", "model": "qwen3:0.6b", "note": "Local-only inference preference; no messages sent for this check."}
+{"observed_at": "2026-11-11T01:02:26.622748+00:00", "health_ok": true, "telegram": "running", "busy": false, "provider": "ollama", "model": "qwen3:0.6b"}

@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from email.mime.text import MIMEText
 from pathlib import Path
 from typing import Any
 
-from app.integrations.google_auth import GoogleAuthError, GoogleServiceMixin
+from app.integrations.google_auth import GMAIL_SCOPES, GoogleAuthError, GoogleServiceMixin
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
 from app.security.secrets import SecretScanner
 
 
 def _headers_of(payload: dict[str, Any]) -> dict[str, str]:
-    return {h["name"]: h["value"] for h in payload.get("headers", [])}
+    return {str(h["name"]).title(): h["value"] for h in payload.get("headers", [])}
 
 
 def _extract_body(payload: dict[str, Any]) -> str:
@@ -29,6 +28,7 @@ def _extract_body(payload: dict[str, Any]) -> str:
 
 
 class SearchEmailTool(Tool, GoogleServiceMixin):
+    _required_scopes = tuple(GMAIL_SCOPES)
     name = "buscar_correo"
     description = (
         "Busca correos en Gmail con la sintaxis de búsqueda de Gmail "
@@ -85,10 +85,14 @@ class SearchEmailTool(Tool, GoogleServiceMixin):
                 f"Asunto: {headers.get('Subject', '(sin asunto)')} — {headers.get('Date', '')}\n"
                 f"  {detalle.get('snippet', '')}"
             )
-        return ToolResult(success=True, output="\n".join(lineas))
+        output = "\n".join(lineas)
+        if SecretScanner().contains_secret(output):
+            return ToolResult(False, error="Los resultados contienen información potencialmente sensible y no se enviarán al modelo.")
+        return ToolResult(success=True, output=output)
 
 
 class ReadEmailTool(Tool, GoogleServiceMixin):
+    _required_scopes = tuple(GMAIL_SCOPES)
     name = "leer_correo"
     description = "Lee el cuerpo completo de un correo de Gmail por su ID (el que devuelve 'buscar_correo')."
     risk_level = RiskLevel.SAFE
@@ -140,6 +144,7 @@ class ReadEmailTool(Tool, GoogleServiceMixin):
 
 
 class SendEmailTool(Tool, GoogleServiceMixin):
+    _required_scopes = tuple(GMAIL_SCOPES)
     name = "enviar_correo"
     description = "Envía un correo real desde tu cuenta de Gmail."
     risk_level = RiskLevel.HIGH
@@ -149,32 +154,41 @@ class SendEmailTool(Tool, GoogleServiceMixin):
             "para": {"type": "string", "description": "Destinatario(s), separados por coma."},
             "asunto": {"type": "string"},
             "cuerpo": {"type": "string", "description": "Texto plano del mensaje."},
+            "adjuntos": {"type": "array", "items": {"type": "string"}, "description": "Rutas de archivos locales permitidos; máximo 18 MB en total."},
         },
         "required": ["para", "asunto", "cuerpo"],
     }
     _api_name = "gmail"
     _api_version = "v1"
 
+    def __init__(self, credentials_path: Path, token_path: Path, service: Any | None = None,
+                 policy: Any | None = None) -> None:
+        super().__init__(credentials_path, token_path, service)
+        from app.security.file_policy import FileAccessPolicy
+        self._policy = policy or FileAccessPolicy((Path.cwd(),))
+
     def confirmation_details(self, parameters: dict[str, Any]) -> str:
         return (
             f"Para: {parameters.get('para', '')}\n"
             f"Asunto: {parameters.get('asunto', '')}\n"
+            f"Texto: {parameters.get('cuerpo', '')}\n"
+            f"Adjuntos: {parameters.get('adjuntos', [])}\n"
             "Operacion: ENVIAR CORREO REAL"
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         try:
-            return await asyncio.to_thread(self._send_sync, kwargs["para"], kwargs["asunto"], kwargs["cuerpo"])
+            return await asyncio.to_thread(self._send_sync, kwargs["para"], kwargs["asunto"], kwargs["cuerpo"], kwargs.get("adjuntos", []))
         except GoogleAuthError as exc:
             return ToolResult(success=False, error=str(exc))
         except Exception as exc:  # noqa: BLE001
             return ToolResult(success=False, error=f"No se pudo enviar el correo: {exc}")
 
-    def _send_sync(self, para: str, asunto: str, cuerpo: str) -> ToolResult:
+    def _send_sync(self, para: str, asunto: str, cuerpo: str, adjuntos: list[str] | None = None) -> ToolResult:
+        from app.tools.gmail_manage import build_message
+        body = build_message({"para": para, "asunto": asunto, "cuerpo": cuerpo, "adjuntos": adjuntos or []}, self._policy)
         service = self._get_service()
-        mensaje = MIMEText(cuerpo)
-        mensaje["to"] = para
-        mensaje["subject"] = asunto
-        raw = base64.urlsafe_b64encode(mensaje.as_bytes()).decode("ascii")
-        enviado = service.users().messages().send(userId="me", body={"raw": raw}).execute()
+        enviado = service.users().messages().send(userId="me", body=body).execute()
+        if not enviado.get("id"):
+            return ToolResult(False, error="Gmail no confirmó un ID de envío.")
         return ToolResult(success=True, output=f"Correo enviado a {para} (id={enviado.get('id')}).")

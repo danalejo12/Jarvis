@@ -46,7 +46,7 @@ _DOMAIN_TIERS: list[tuple[float, frozenset[str]]] = [
 _DEFAULT_SCORE = 0.4
 
 # Suffixes de TLD que indican dominios institucionales
-_INSTITUTIONAL_TLDS = frozenset({".gov", ".edu", ".gob"})
+_INSTITUTIONAL_TLDS = frozenset({".gov", ".edu", ".gob", ".gov.co", ".edu.co"})
 
 
 def _extract_domain(url: str) -> str:

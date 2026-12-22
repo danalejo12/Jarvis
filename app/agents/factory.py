@@ -13,7 +13,7 @@ from app.agents.registry import AgentRegistry
 from app.agents.research import ResearchAgent
 from app.agents.specs import AGENT_SPECS
 from app.ai.context import ConversationContext
-from app.ai.jarvis_core import JarvisCore
+from app.ai.jarvis_core import MAX_TOOL_ITERATIONS, JarvisCore
 from app.application.events import EventBus
 from app.interfaces.llm_provider import LLMProvider
 from app.interfaces.tool import Tool
@@ -31,6 +31,7 @@ def build_runtime_factory(
     permission_manager: PermissionManager | None = None,
     *,
     task_timeout_seconds: float = 300.0,
+    max_tool_iterations: int = MAX_TOOL_ITERATIONS,
 ) -> Callable[[BaseAgent], AgentRuntime]:
     """Devuelve el `runtime_factory` que PHASE 1 necesita los `RuntimeAgent`:
     construye (bajo demanda, no al registrar) un `AgentRuntime` cuyo
@@ -53,6 +54,7 @@ def build_runtime_factory(
                 context,
                 tools=tools_del_agente,
                 permission_manager=permission_manager,
+                max_tool_iterations=max_tool_iterations,
             )
 
         return AgentRuntime(
@@ -60,6 +62,7 @@ def build_runtime_factory(
             EventBus(),
             TaskStore(direccion),
             task_timeout_seconds=task_timeout_seconds,
+            llm=provider,
         )
 
     return _factory
@@ -72,6 +75,7 @@ def build_agent_manager(
     permission_manager: PermissionManager | None = None,
     *,
     task_timeout_seconds: float = 300.0,
+    max_tool_iterations: int = MAX_TOOL_ITERATIONS,
 ) -> AgentManager:
     """Registro completo de agentes (PHASE 2): `coding` y `research` con sus
     clases especializadas (tools extendidas con opencode/git/tests y
@@ -85,6 +89,7 @@ def build_agent_manager(
         tools,
         permission_manager,
         task_timeout_seconds=task_timeout_seconds,
+        max_tool_iterations=max_tool_iterations,
     )
     registry = AgentRegistry()
     registry.register(CodingAgent(factory))

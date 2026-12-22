@@ -9,6 +9,7 @@ resultado con la explicación.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,10 +44,17 @@ class ResearchResult:
     error: str | None = None
 
 
+# Caracteres de cada página leída que llegan al LLM. Con 800 el modelo casi
+# no veía contenido real y "se quedaba corto".
+_PREVIEW_CHARS = 2500
+_FETCH_WORKERS = 6
+
+
 def _build_summary(
     query: str,
     sources: list[ResearchSource],
     fetched: list[FetchResult],
+    extra: list[WebResult] | None = None,
 ) -> str:
     """Arma un resumen de las fuentes encontradas, listo para el LLM."""
     lines = [f"## Research: {query}\n"]
@@ -56,25 +64,33 @@ def _build_summary(
         trust = "alta" if src.trust_score >= 0.9 else "media" if src.trust_score >= 0.7 else "baja"
         lines.append(f"### {i}. [{trust}] {src.title}")
         lines.append(f"Fuente: {src.url}")
-        if src.error:
-            lines.append(f"Error: {src.error}")
-        elif src.fetched_text:
-            # Primeros 800 chars del contenido
-            preview = src.fetched_text[:800]
-            if len(src.fetched_text) > 800:
+        if src.fetched_text:
+            if src.snippet:
+                lines.append(f"Resumen del buscador (no verificado independientemente): {src.snippet[:600]}")
+            preview = src.fetched_text[:_PREVIEW_CHARS]
+            if len(src.fetched_text) > _PREVIEW_CHARS:
                 preview += "..."
             lines.append(f"\n{preview}\n")
         elif src.snippet:
+            # Si la página no se pudo leer, el snippet del buscador sigue
+            # siendo información útil — antes se descartaba.
             lines.append(f"\n{src.snippet}\n")
+        if src.error:
+            lines.append(f"(No se pudo leer la página completa: {src.error})")
         lines.append("")
+
+    if extra:
+        lines.append("### Otros resultados (solo resumen del buscador)")
+        for r in extra:
+            lines.append(f"- {r.title} — {r.url}\n  {r.snippet[:300]}")
 
     return "\n".join(lines)
 
 
 def research(
     query: str,
-    max_search_results: int = 6,
-    max_fetches: int = 4,
+    max_search_results: int = 10,
+    max_fetches: int = 5,
     min_trust: float = 0.0,
 ) -> ResearchResult:
     """Research web autónomo: búsqueda → fetch → ranking → resumen.
@@ -112,34 +128,29 @@ def research(
         reverse=True,
     )
 
-    # Paso 3: Fetch de las top URLs
-    sources: list[ResearchSource] = []
-    fetched: list[FetchResult] = []
-    fetch_count = 0
+    # Paso 3: Fetch de las top URLs — en paralelo (antes era una por una y
+    # cada página lenta sumaba hasta 10s al turno).
+    candidates = [r for r in ranked if rank_source(r.url) >= min_trust][:max_fetches]
+    workers = max(1, min(_FETCH_WORKERS, len(candidates)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        fetched: list[FetchResult] = list(pool.map(lambda r: fetch_url(r.url), candidates))
 
-    for result in ranked:
-        if fetch_count >= max_fetches:
-            break
-
-        trust = rank_source(result.url)
-        if trust < min_trust:
-            continue
-
-        fetch_result = fetch_url(result.url)
-        fetched.append(fetch_result)
-        fetch_count += 1
-
-        sources.append(ResearchSource(
+    sources: list[ResearchSource] = [
+        ResearchSource(
             url=result.url,
             title=result.title,
             snippet=result.snippet,
             fetched_text=fetch_result.text if fetch_result.available else "",
-            trust_score=trust,
+            trust_score=rank_source(result.url),
             error=fetch_result.error,
-        ))
+        )
+        for result, fetch_result in zip(candidates, fetched)
+    ]
 
-    # Paso 4: Resumen
-    summary = _build_summary(query, sources, fetched)
+    # Paso 4: Resumen (+ snippets del resto de resultados no leídos)
+    used = {r.url for r in candidates}
+    extra = [r for r in ranked if r.url not in used and rank_source(r.url) >= min_trust]
+    summary = _build_summary(query, sources, fetched, extra)
 
     log.info(
         "Research '%s': %d fuentes, %d fetches exitosos",

@@ -119,6 +119,7 @@ class OpenCodeStatusTool(Tool):
     """Consulta el estado de las sesiones de opencode."""
 
     name = "opencode_estado"
+    repeatable_observation = True
     description = "Muestra el estado de las sesiones de opencode (activas, completadas, fallidas)."
     risk_level = RiskLevel.SAFE
     input_schema = {

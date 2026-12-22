@@ -1,0 +1,63 @@
+name: velasoft
+x-backend: &backend
+  build:
+    context: ./backend
+  env_file: .env
+  environment:
+    DATABASE_ENGINE: postgresql
+    POSTGRES_HOST: db
+    DJANGO_DEBUG: "false"
+    DJANGO_SECURE_COOKIES: "false" # Loopback HTTP only. Set true behind HTTPS before public hosting.
+    CLI_ENABLED: "false" # Native subscription sessions stay on the Windows host.
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-velasoft}
+      POSTGRES_USER: ${POSTGRES_USER:-velasoft}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  migrate:
+    <<: *backend
+    command: [python, manage.py, migrate, --noinput]
+    restart: "no"
+  backend:
+    <<: *backend
+    command: [gunicorn, config.wsgi:application, --bind, "0.0.0.0:8000", --workers, "2", --timeout, "90", --access-logfile, "-"]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  worker:
+    <<: *backend
+    command: [python, manage.py, worker]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/frontend.Dockerfile
+    ports:
+      - "127.0.0.1:8088:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+volumes:
+  postgres_data:
+

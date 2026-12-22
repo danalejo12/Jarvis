@@ -27,8 +27,10 @@ const {
   DisconnectReason,
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
+const { normalizeJid, messageAction, sendFile } = require("./operations");
 
 const PORT = parseInt(process.env.PORT || "8650", 10);
+const BRIDGE_TOKEN = process.env.WHATSAPP_BRIDGE_TOKEN || "";
 const AUTH_DIR = process.env.AUTH_DIR || path.join(__dirname, "auth");
 const MAX_BUFFER = 200;
 const RECONNECT_DELAY_MS = 5000;
@@ -55,13 +57,18 @@ function extractText(message) {
 }
 
 function pushIncoming(msg) {
-  incoming.push({
+  const item = {
     id: (msg.key && msg.key.id) || "",
     from: (msg.key && msg.key.remoteJid) || "",
     fromMe: Boolean(msg.key && msg.key.fromMe),
     text: extractText(msg),
+    participant: (msg.key && msg.key.participant) || "",
+    name: msg.pushName || "",
     timestamp: msg.messageTimestamp || Date.now(),
-  });
+  };
+  const existing = incoming.findIndex((m) => m.id === item.id && m.from === item.from);
+  if (existing >= 0) incoming[existing] = item;
+  else incoming.push(item);
   if (incoming.length > MAX_BUFFER) incoming.splice(0, incoming.length - MAX_BUFFER);
 }
 
@@ -124,13 +131,6 @@ function startWhatsApp() {
     });
 }
 
-function normalizeJid(to) {
-  const target = String(to || "").trim();
-  if (!target) return "";
-  if (target.includes("@")) return target;
-  return target + "@s.whatsapp.net";
-}
-
 function sendJson(res, code, body) {
   const payload = JSON.stringify(body);
   res.writeHead(code, {
@@ -145,7 +145,7 @@ function readBody(req) {
     let raw = "";
     req.on("data", (chunk) => {
       raw += chunk;
-      if (raw.length > 1e6) {
+      if (raw.length > 26 * 1024 * 1024) {
         reject(new Error("body demasiado grande"));
         req.destroy();
       }
@@ -162,7 +162,9 @@ function readBody(req) {
 }
 
 async function handleSend(res, body) {
-  const to = normalizeJid(body && body.to);
+  let to;
+  try { to = normalizeJid(body && body.to); }
+  catch (error) { return sendJson(res, 400, { ok: false, error: error.message }); }
   const text = String((body && body.text) || "").trim();
   if (!to) return sendJson(res, 400, { ok: false, error: "falta el campo 'to'." });
   if (!text) return sendJson(res, 400, { ok: false, error: "falta el campo 'text'." });
@@ -172,6 +174,8 @@ async function handleSend(res, body) {
   try {
     const sent = await socket.sendMessage(to, { text });
     const id = sent && sent.key && sent.key.id ? sent.key.id : "";
+    if (!id) throw new Error("WhatsApp no confirmó un ID de envío.");
+    pushIncoming({ ...sent, message: { conversation: text } });
     return sendJson(res, 200, { ok: true, data: { id } });
   } catch (err) {
     return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) });
@@ -179,6 +183,9 @@ async function handleSend(res, body) {
 }
 
 async function dispatch(req, res) {
+  if (!BRIDGE_TOKEN || req.headers.authorization !== "Bearer " + BRIDGE_TOKEN || req.headers.origin) {
+    return sendJson(res, 403, { ok: false, error: "Acceso al puente no autorizado." });
+  }
   const url = new URL(req.url, "http://localhost");
   const pathname = url.pathname;
   const method = req.method;
@@ -190,6 +197,7 @@ async function dispatch(req, res) {
     return sendJson(res, 200, {
       ok: true,
       data: {
+        healthy: true, // HTTP bridge alive; "connected" separately reports the WhatsApp session.
         stage,
         connected: stage === "connected",
         phone,
@@ -213,6 +221,18 @@ async function dispatch(req, res) {
     }
     return handleSend(res, body);
   }
+  if (method === "POST" && ["/message-action", "/send-file"].includes(pathname)) {
+    if (!socket || stage !== "connected") return sendJson(res, 409, { ok: false, error: "WhatsApp no conectado." });
+    try {
+      const body = await readBody(req);
+      const data = pathname === "/message-action" ? await messageAction(socket, incoming, body) : await sendFile(socket, body);
+      if (pathname === "/send-file") pushIncoming({ key: { remoteJid: normalizeJid(body.to), id: data.id, fromMe: true },
+                                                   message: { conversation: "[archivo] " + String(body.caption || "") } });
+      return sendJson(res, 200, { ok: true, data });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: String(error.message || "Operación fallida.") });
+    }
+  }
   if (method === "POST" && pathname === "/logout") {
     if (socket) {
       try {
@@ -229,7 +249,9 @@ async function dispatch(req, res) {
 }
 
 http
-  .createServer(dispatch)
+  .createServer((req, res) => dispatch(req, res).catch(() => {
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: "Error interno del puente." });
+  }))
   .listen(PORT, "127.0.0.1", () => {
     startWhatsApp();
   });

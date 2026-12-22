@@ -1,0 +1,32 @@
+{
+  "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+  "executable": "C:\\Users\\velas\\JARVIS\\.venv-training-cuda\\Scripts\\python.exe",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "ram_available_gib": 5.752391815185547,
+  "CUDA_VISIBLE_DEVICES": "0",
+  "nvidia_smi": "NVIDIA GeForce RTX 2050, 592.82, 4096, 3965, 8.6",
+  "torch": "2.9.0+cu128",
+  "torch_cuda_build": "12.8",
+  "cuda_available": true,
+  "device_name": "NVIDIA GeForce RTX 2050",
+  "capability": [
+    8,
+    6
+  ],
+  "bf16_supported": true,
+  "architectures": [
+    "sm_70",
+    "sm_75",
+    "sm_80",
+    "sm_86",
+    "sm_90",
+    "sm_100",
+    "sm_120"
+  ],
+  "real_cuda_backward_passed": true,
+  "tensor_device": "cuda:0",
+  "probe_seconds": 0.2351200000848621,
+  "cuda_peak_allocated_bytes": 17302528,
+  "cuda_peak_reserved_bytes": 23068672,
+  "inherited_CUDA_VISIBLE_DEVICES": "-1"
+}

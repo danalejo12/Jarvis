@@ -30,7 +30,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 
 _TAG_IGNORE = frozenset({
-    "script", "style", "noscript", "meta", "link", "head",
+    "script", "style", "noscript", "head", "nav", "header", "footer", "aside",
 })
 
 _TAG_BLOCK = frozenset({
@@ -46,23 +46,33 @@ class _HTMLTextExtractor(HTMLParser):
         super().__init__()
         self._parts: list[str] = []
         self._skip_depth = 0
+        self._main_depth = 0
+        self._main_parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"main", "article"}:
+            self._main_depth += 1
         if tag in _TAG_IGNORE:
             self._skip_depth += 1
         elif tag in _TAG_BLOCK:
             self._parts.append("\n")
+            if self._main_depth:
+                self._main_parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in {"main", "article"}:
+            self._main_depth = max(0, self._main_depth - 1)
         if tag in _TAG_IGNORE:
             self._skip_depth = max(0, self._skip_depth - 1)
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth == 0:
             self._parts.append(data)
+            if self._main_depth:
+                self._main_parts.append(data)
 
     def get_text(self) -> str:
-        raw = "".join(self._parts)
+        raw = "".join(self._main_parts).strip() or "".join(self._parts)
         # Colapsar espacios múltiples por línea
         lines = [re.sub(r"[ \t]+", " ", line).strip() for line in raw.splitlines()]
         # Eliminar líneas vacías consecutivas
@@ -147,7 +157,7 @@ def fetch_url(
             timeout=timeout,
             follow_redirects=True,
             headers={"User-Agent": _USER_AGENT},
-            verify=False,  # noqa: S501 —很多 sitios no validan bien
+            verify=True,
         ) as client:
             resp = client.get(url)
             resp.raise_for_status()

@@ -9,6 +9,7 @@ from app.interfaces.tool import RiskLevel, Tool, ToolResult
 
 
 class SystemInfoTool(Tool):
+    repeatable_observation = True
     name = "info_sistema"
     description = "Devuelve el uso actual de CPU, memoria, disco y batería del sistema."
     risk_level = RiskLevel.SAFE

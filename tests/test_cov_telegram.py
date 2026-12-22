@@ -46,6 +46,12 @@ class _MessageHandler:
         self.callback = callback
 
 
+class _CallbackQueryHandler:
+    def __init__(self, callback, pattern=None) -> None:
+        self.callback = callback
+        self.pattern = pattern
+
+
 class _FakeApp:
     def __init__(self, token) -> None:
         self.token = token
@@ -64,6 +70,7 @@ class _FakeBuilder:
 
     def __init__(self) -> None:
         self._token = None
+        self._concurrent_updates = False
 
     def token(self, token):
         self._token = token
@@ -71,8 +78,13 @@ class _FakeBuilder:
 
     def build(self):
         app = _FakeApp(self._token)
+        app.concurrent_updates = self._concurrent_updates
         _FakeBuilder.built.append(app)
         return app
+
+    def concurrent_updates(self, value):
+        self._concurrent_updates = value
+        return self
 
 
 def _fake_ext_module() -> types.ModuleType:
@@ -80,11 +92,13 @@ def _fake_ext_module() -> types.ModuleType:
     mod.ApplicationBuilder = _FakeBuilder
     mod.CommandHandler = _CommandHandler
     mod.MessageHandler = _MessageHandler
+    mod.CallbackQueryHandler = _CallbackQueryHandler
     mod.ContextTypes = types.SimpleNamespace(DEFAULT_TYPE=object)
     mod.filters = types.SimpleNamespace(
         VOICE=_Filter("VOICE"),
         AUDIO=_Filter("AUDIO"),
         PHOTO=_Filter("PHOTO"),
+        Document=types.SimpleNamespace(ALL=_Filter("DOCUMENT")),
         TEXT=_Filter("TEXT"),
         COMMAND=_Filter("COMMAND"),
     )
@@ -169,11 +183,18 @@ class _Controller:
         self.reply = reply
         self.exc = exc
         self.sent: list[str] = []
+        self.images: list[tuple[str, bytes]] = []
         self.new_chats = 0
         self.core = types.SimpleNamespace(provider=provider)
 
     async def send_message(self, text):
         self.sent.append(text)
+        if self.exc:
+            raise self.exc
+        return self.reply
+
+    async def send_image_message(self, text, image):
+        self.images.append((text, image))
         if self.exc:
             raise self.exc
         return self.reply
@@ -210,6 +231,10 @@ class _Provider:
 
 
 def _handlers(iface: TelegramInterface) -> dict:
+    # Los flujos de handler que no prueban autorización usan el único usuario
+    # de las actualizaciones falsas; producción nunca abre esta lista.
+    if not iface._allowed_users:
+        iface._allowed_users = {1}
     app = _FakeApp("t")
     iface._register_handlers(app)
     out = {}
@@ -231,9 +256,13 @@ def test_run_builds_app_registers_handlers_and_polls(fake_ext):
     assert len(_FakeBuilder.built) == 1
     app = _FakeBuilder.built[0]
     assert app.token == "TOKEN123"
+    assert app.concurrent_updates is True  # El botón debe atenderse durante una tarea.
     assert app.polling_kwargs == {"drop_pending_updates": True}
     names = [getattr(h, "command", None) or h.filters.name for h in app.handlers]
-    assert names == ["start", "new", "(VOICE|AUDIO)", "PHOTO", "(TEXT&~COMMAND)"]
+    assert names == [
+        "start", "new", "nuevo", "ayuda", "estado", "cancelar", "voz", "tarea",
+        "(VOICE|AUDIO)", "PHOTO", "DOCUMENT", "(TEXT&~COMMAND)",
+    ]
 
 
 def test_run_logs_and_returns_when_library_missing(monkeypatch):
@@ -246,14 +275,24 @@ def test_run_logs_and_returns_when_library_missing(monkeypatch):
 
 def test_init_converts_allowed_users_to_set():
     assert TelegramInterface("T", None, allowed_users=[1, 2, 2])._allowed_users == {1, 2}
-    assert TelegramInterface("T", None)._allowed_users is None
+    assert TelegramInterface("T", None)._allowed_users == set()
+
+
+async def test_identification_mode_registers_only_safe_id_handlers(fake_ext):
+    iface = TelegramInterface("T", None, identify_only=True)
+    handlers = _handlers(iface)
+    assert set(handlers) == {"start", "(TEXT&~COMMAND)"}
+
+    update = _update(user_id=1234, text="id")
+    await handlers["(TEXT&~COMMAND)"](update, None)
+    assert "1234" in update.message.replies[0][0]
 
 
 # --- _is_allowed -------------------------------------------------------
 
 
 def test_is_allowed_everyone_when_no_whitelist():
-    assert TelegramInterface("T", None)._is_allowed(_update(user_id=999)) is True
+    assert TelegramInterface("T", None)._is_allowed(_update(user_id=999)) is False
 
 
 def test_is_allowed_rejects_missing_user_and_unknown_ids():
@@ -270,7 +309,7 @@ async def test_cmd_start_greets_allowed_user(fake_ext):
     h = _handlers(TelegramInterface("T", _Controller()))
     upd = _update()
     await h["start"](upd, None)
-    assert "soy JARVIS" in upd.message.replies[0][0]
+    assert "Soy JARVIS" in upd.message.replies[0][0]
 
 
 async def test_commands_ignore_unauthorized_users(fake_ext):
@@ -347,7 +386,7 @@ async def test_handle_voice_transcribes_then_replies_and_removes_temp(fake_ext, 
     assert not Path(stt.paths[0]).exists()  # temporal borrado
     assert ctrl.sent == ["prendé la luz"]
     assert upd.message.replies == [
-        ("*Transcripción:* prendé la luz", {"parse_mode": "Markdown"}),
+        ("Transcripción: prendé la luz", {}),
         ("listo", {}),
     ]
     assert upd.message.chat.actions == ["record_voice", "typing"]
@@ -382,7 +421,7 @@ async def test_handle_voice_reports_controller_error(fake_ext):
 # --- foto --------------------------------------------------------------
 
 
-async def test_handle_photo_sends_image_to_provider(fake_ext):
+async def test_handle_photo_uses_controller_secure_tool_flow(fake_ext):
     provider = _Provider(content="un gato")
     ctrl = _Controller(provider=provider)
     h = _handlers(TelegramInterface("T", ctrl))
@@ -392,21 +431,20 @@ async def test_handle_photo_sends_image_to_provider(fake_ext):
     ctx = _context(b"\x89PNG")
     await h["PHOTO"](upd, ctx)
 
-    assert ctx.bot.requested == ["big"]  # la de mayor resolución
-    (msg,) = provider.calls[0]
-    assert msg.role == "user" and msg.content == "qué es esto"
-    assert msg.images == [b"\x89PNG"]
-    assert not Path(ctx.bot.tg_file.downloaded_to).exists()
-    assert upd.message.replies == [("un gato", {})]
-    assert upd.message.chat.actions == ["upload_photo"]
+    assert ctx.bot.requested == ["big"]
+    assert provider.calls == []
+    assert ctrl.images == [("qué es esto", b"\x89PNG")]
+    assert upd.message.replies == [("respuesta", {})]
 
 
 async def test_handle_photo_uses_default_caption(fake_ext):
     provider = _Provider()
-    h = _handlers(TelegramInterface("T", _Controller(provider=provider)))
+    ctrl = _Controller(provider=provider)
+    h = _handlers(TelegramInterface("T", ctrl))
     upd = _update(photo=[types.SimpleNamespace(file_id="p")], caption=None)
     await h["PHOTO"](upd, _context())
-    assert provider.calls[0][0].content == "Analizá esta imagen"
+    assert provider.calls == []
+    assert ctrl.images[0][0] == "Analizá esta imagen"
 
 
 async def test_handle_photo_reports_download_error(fake_ext):
@@ -414,16 +452,16 @@ async def test_handle_photo_reports_download_error(fake_ext):
     h = _handlers(TelegramInterface("T", _Controller(provider=provider)))
     upd = _update(photo=[types.SimpleNamespace(file_id="p")])
     await h["PHOTO"](upd, _context(fail=True))
-    assert upd.message.replies == [("Error descargando foto: descarga rota", {})]
+    assert "No pude descargar" in upd.message.replies[0][0]
     assert provider.calls == []
 
 
 async def test_handle_photo_reports_provider_error(fake_ext):
-    provider = _Provider(exc=RuntimeError("sin visión"))
-    h = _handlers(TelegramInterface("T", _Controller(provider=provider)))
+    ctrl = _Controller(exc=RuntimeError("sin visión"))
+    h = _handlers(TelegramInterface("T", ctrl))
     upd = _update(photo=[types.SimpleNamespace(file_id="p")])
     await h["PHOTO"](upd, _context())
-    assert upd.message.replies == [("Error analizando imagen: sin visión", {})]
+    assert "No pude analizar" in upd.message.replies[0][0]
 
 
 # --- _reply_long -------------------------------------------------------

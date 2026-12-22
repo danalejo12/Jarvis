@@ -144,8 +144,14 @@ async def test_core_limite_de_iteraciones(ctx: ConversationContext) -> None:
         return ToolResult(tool_call_id=call.id, content="r", name=call.name)
 
     core._execute_tool = _exec  # type: ignore[method-assign]
-    assert await core.think("hola") == "sigo"
+    # Al agotar los pasos hace una última llamada SIN tools para cerrar.
+    reply = await core.think("hola")
+    # El proveedor sigue proponiendo tools incluso en el cierre sin tools:
+    # se conservan los resultados, sin presentar esa propuesta como respuesta.
+    assert "inexistente (resultado):\nr" in reply
+    assert "no puedo confirmar" in reply
     assert len(ejecutadas) == MAX_TOOL_ITERATIONS
+    assert ctx.messages[-1].content == reply and not ctx.messages[-1].tool_calls
 
 
 async def test_execute_tools_excepcion_generica_y_cancelacion(ctx: ConversationContext) -> None:

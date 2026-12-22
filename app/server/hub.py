@@ -73,6 +73,13 @@ class WebHub:
         self._queue = asyncio.Queue()
 
     def detach(self, ws: _WebSocket | None = None) -> None:
+        if ws is not None and self._ws is not ws:
+            return
+        # A disconnected browser cannot approve a pending action. Resolve
+        # denial rather than leaving the turn stuck behind an invisible modal.
+        if self._loop is not None:
+            for future in tuple(self._pending.values()):
+                self._loop.call_soon_threadsafe(_set_result_if_pending, future, False)
         if self._queue is not None:
             # Vaciar mensajes pendientes: nadie los va a leer, y encolar más
             # en un hub desconectado sería una pérdida silenciosa de memoria.
@@ -115,6 +122,7 @@ class WebHub:
         on_new_chat: Callable[[], None] | None = None,
         on_connect: Callable[[], Awaitable[None]] | None = None,
         on_ping: str | None = None,
+        on_cancel: Callable[[], bool] | None = None,
     ) -> None:
         """Atiende una conexión de principio a fin. `on_chat` recibe el
         texto del usuario y es quien dispara `controller.send_message`;
@@ -122,7 +130,8 @@ class WebHub:
         ideal para mandar el `hello`/estado inicial.
         """
         self.attach(ws, asyncio.get_running_loop())
-        self._writer_task = asyncio.create_task(self._writer())
+        writer_task = asyncio.create_task(self._writer())
+        self._writer_task = writer_task
         try:
             if on_connect is not None:
                 await on_connect()
@@ -142,12 +151,13 @@ class WebHub:
                     continue
                 if not isinstance(message, dict):
                     continue
-                self._handle_message(message, on_chat, on_new_chat, on_ping)
+                self._handle_message(message, on_chat, on_new_chat, on_ping, on_cancel)
         finally:
-            self._writer_task.cancel()
+            writer_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await self._writer_task
-            self._writer_task = None
+                await writer_task
+            if self._writer_task is writer_task:
+                self._writer_task = None
             self.detach(ws)
 
     def _handle_message(
@@ -156,6 +166,7 @@ class WebHub:
         on_chat: Callable[[str], Awaitable[None]],
         on_new_chat: Callable[[], None] | None,
         on_ping: str | None,
+        on_cancel: Callable[[], bool] | None = None,
     ) -> None:
         mtype = message.get("type")
         if mtype == "chat":
@@ -168,13 +179,23 @@ class WebHub:
         elif mtype == "confirm":
             self.resolve(
                 str(message.get("requestId", "")),
-                bool(message.get("answer", False)),
+                message.get("answer") is True,
             )
         elif mtype == "newChat":
             if on_new_chat is not None:
-                on_new_chat()
+                try:
+                    on_new_chat()
+                except RuntimeError as exc:
+                    self.send("error", {"message": str(exc)})
         elif mtype == "ping":
             self.send("pong", {"now": on_ping or ""})
+        elif mtype == "cancel":
+            cancelled = on_cancel is not None and on_cancel()
+            self.send("activity", {"entry": {
+                "text": "Se solicitó detener la tarea. Las acciones ya realizadas se conservan."
+                if cancelled else "No hay una tarea activa para detener.",
+                "level": "info",
+            }})
 
     async def _dispatch_chat(self, on_chat: Callable[[str], Awaitable[None]], text: str) -> None:
         if self._busy:

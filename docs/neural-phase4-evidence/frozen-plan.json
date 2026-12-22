@@ -1,0 +1,52 @@
+{
+  "hyperparameters": {
+    "base_model": "Qwen/Qwen3-0.6B",
+    "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "device": "cuda",
+    "cuda_visible_devices": "0",
+    "precision": "bfloat16",
+    "quantize_4bit": false,
+    "max_length": 256,
+    "microbatch": 1,
+    "gradient_accumulation": 4,
+    "steps": 100,
+    "learning_rate": 0.0001,
+    "lora_rank": 4,
+    "lora_alpha": 8,
+    "seed": 42,
+    "min_ram_free_gib": 3,
+    "min_vram_free_gib": 3,
+    "min_disk_free_gib": 5,
+    "max_run_seconds": 1800,
+    "max_output_gib": 1,
+    "validation_every": 20,
+    "checkpoint_every": 25,
+    "base_kl_weight": 0.02,
+    "code_prefix_weight": 4,
+    "code_prefix_tokens": 6
+  },
+  "dataset": {
+    "dataset": "C:\\Users\\velas\\JARVIS\\data\\neural\\phase4\\dataset",
+    "version": "90239bb9027d8be36b22d303db4646210f4595de00ba7f421b8a9a3f90c63b03",
+    "train": 116,
+    "validation": 30
+  },
+  "benchmark_file": "final-tasks.json",
+  "benchmark_sha256": "ced0bd351914103f1485db834dead45278a97a602d1cd8c9d8ce7eca5a3093a1",
+  "evaluation_tasks": 60,
+  "development_sha256": "86fcfb8631f2e2af119b2e0e796ad851e611493a7d789aa28b5a8dccfda80a05",
+  "primary_seed": 42,
+  "replication_seed": 43,
+  "inference": {
+    "device": "cuda",
+    "precision": "bfloat16",
+    "seed": 123,
+    "max_new_tokens": 128,
+    "do_sample": false,
+    "warmup": "Responde ok."
+  },
+  "selection_rule": "Both fixed final checkpoints reported; no selection or tuning after evaluation.",
+  "previous_suites_role": "Retired diagnostic only; never training data or final claims.",
+  "hypothesis": "100 steps at lr1e-4 improve adherence to verified short targets versus 32 steps at lr2e-5.",
+  "deployment": "No automatic deployment; existing safety and approval gates remain mandatory."
+}

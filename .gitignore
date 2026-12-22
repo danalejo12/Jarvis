@@ -7,6 +7,7 @@ __pycache__/
 # Configuración local con secretos
 .env
 .env.bak*
+config/mcp_servers.json
 # OAuth client ID de Google (Gmail/Calendar) y el token cacheado tras el
 # primer consentimiento — ver Settings.google_credentials_path/token_path.
 credentials.json
@@ -23,6 +24,7 @@ JARVIS_VAULT/
 # Testing / cobertura
 .pytest_cache/
 .coverage
+.coverage-*
 htmlcov/
 
 # Editor
@@ -63,3 +65,12 @@ _snapshot_audit.tar.gz
 whatsapp/node_modules/
 whatsapp/auth/
 whatsapp/package-lock.json
+
+# Proyectos y artefactos producidos por ejecutar_codigo.
+/jarvis_code/
+/adjuntos/
+/imagenes/
+.bench_sandbox/
+data/bench/
+/.venv-training/
+/.venv-training-cuda/

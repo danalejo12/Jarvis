@@ -95,12 +95,22 @@ def _escribir_pdf(ruta: Path, titulo: str, texto: str) -> None:
         familia = "Arial"
     if titulo:
         pdf.set_font(familia, "B", 18)
-        pdf.cell(0, 10, _latin1(titulo), new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 10, titulo if rutas else _latin1(titulo), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2)
+    pdf.set_title(titulo or "Documento")
+    pdf.set_author("JARVIS")
     pdf.set_font(familia, "", 12)
     for parrafo in texto.split("\n"):
-        pdf.write(8, _latin1(parrafo))
-        pdf.ln(2)
+        if parrafo.startswith("## "):
+            pdf.set_font(familia, "B", 14)
+            parrafo = parrafo[3:]
+        elif parrafo.startswith("# "):
+            pdf.set_font(familia, "B", 16)
+            parrafo = parrafo[2:]
+        else:
+            pdf.set_font(familia, "", 12)
+        pdf.write(8, parrafo if rutas else _latin1(parrafo))
+        pdf.ln(4)
     ruta.write_bytes(pdf.output())
 
 
@@ -121,10 +131,14 @@ def _escribir_excel(ruta: Path, filas: list[list[Any]]) -> None:
     ws = wb.active
     ws.title = "Datos"
     for fila in filas:
-        ws.append([str(celda) if celda is not None else "" for celda in fila])
+        if not isinstance(fila, list) or any(not isinstance(value, (str, int, float, bool, type(None))) for value in fila):
+            raise ValueError("Cada fila de Excel debe contener texto, números, booleanos o null.")
+        ws.append(fila)
     if filas:
         for celda in ws[1]:
             celda.font = Font(bold=True)
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
     wb.save(ruta)
 
 
@@ -212,14 +226,21 @@ class GenerarDocumentoTool(Tool):
 
     def risk_for(self, parameters: dict[str, Any]) -> RiskLevel:
         try:
-            ruta = self._policy.resolve(str(parameters.get("ruta", "")))
+            ruta = self._destination(parameters)
         except (KeyError, PermissionError):
             return RiskLevel.HIGH
         return RiskLevel.HIGH if ruta.exists() else self.risk_level
 
+    def _destination(self, parameters: dict[str, Any]) -> Path:
+        ruta = self._policy.resolve(str(parameters.get("ruta", "")))
+        tipo = str(parameters.get("tipo", "")).lower()
+        if tipo in _TIPOS and ruta.suffix.lower() != f".{tipo}":
+            ruta = self._policy.resolve(str(ruta.with_suffix(f".{tipo}")))
+        return ruta
+
     def confirmation_details(self, parameters: dict[str, Any]) -> str:
         try:
-            ruta = self._policy.resolve(str(parameters.get("ruta", "")))
+            ruta = self._destination(parameters)
             operacion = "SOBRESCRIBIR" if ruta.exists() else "CREAR"
         except (KeyError, PermissionError):
             ruta, operacion = parameters.get("ruta", ""), "RUTA NO AUTORIZADA"
@@ -239,7 +260,7 @@ class GenerarDocumentoTool(Tool):
                 error=f"Tipo '{tipo}' no soportado. Usa uno de: {', '.join(_TIPOS)}.",
             )
         try:
-            ruta = self._policy.resolve(str(kwargs["ruta"]))
+            ruta = self._destination(kwargs)
         except (KeyError, PermissionError) as exc:
             return ToolResult(success=False, error=str(exc))
 
@@ -271,6 +292,7 @@ class GenerarDocumentoTool(Tool):
                 escritor = lambda: _escribir_html(ruta, titulo, contenido)
 
         try:
+            ruta.parent.mkdir(parents=True, exist_ok=True)
             await asyncio.to_thread(escritor)
         except Exception as exc:  # noqa: BLE001 — se reporta como fallo de la tool
             return ToolResult(success=False, error=f"No se pudo generar el documento: {exc}")

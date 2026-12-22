@@ -44,6 +44,17 @@ class TestHtmlToText:
     def test_empty_html(self):
         assert _html_to_text("") == ""
 
+    def test_head_void_tags_do_not_hide_body(self):
+        html = '<html><head><meta charset="utf-8"><link rel="stylesheet" href="a.css"><title>T</title></head><body><h1>Datos públicos</h1><p>Contenido útil</p></body></html>'
+        assert "Contenido útil" in _html_to_text(html)
+        assert "Datos públicos" in _html_to_text(html)
+
+    def test_main_content_is_preferred_over_navigation(self):
+        html = '<nav>Menu</nav><div>Advertisement</div><main><h1>Article</h1><p>Real information</p></main><footer>Links</footer>'
+        text = _html_to_text(html)
+        assert "Real information" in text
+        assert "Menu" not in text and "Advertisement" not in text and "Links" not in text
+
     def test_plain_text_passthrough(self):
         assert _html_to_text("just text") == "just text"
 

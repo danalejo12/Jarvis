@@ -1,0 +1,10 @@
+{
+  "source_hashes": {
+    "lab/code_checks.py": "d12b29a33734858167b5cd6476d59b2eeb1bcf69c9ce3614d172e99bacbcb073",
+    "lab/benchmark.py": "60b4d143a274ce7d2415122dc4d7b27acea1e250aebd9d64a824c867f32270de",
+    "lab/evaluate_v2.py": "ac980f199dcf40a5ac350080d3814658a9535537a9f572d8e739f239a73eb387",
+    "lab/evaluate.py": "4ff0d33175dafdb0f6c3ca9cae7c113656446f547c09f008308a345a49a2409b"
+  },
+  "frozen_before_first_v2_model_evaluation": true,
+  "notes": "Security and type-checking fixes made before evaluating any model output; no test-driven hyperparameter changes."
+}

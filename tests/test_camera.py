@@ -74,6 +74,25 @@ async def test_capture_frame_fails_clearly_when_camera_cannot_open(monkeypatch):
     assert capture.released
 
 
+async def test_capture_frame_falls_back_to_the_default_windows_backend(monkeypatch):
+    first = _FakeVideoCapture(opened=False, frame=None)
+    second = _FakeVideoCapture(opened=True, frame=object())
+    fake = _install_fake_cv2(monkeypatch, first)
+    attempts = []
+
+    def video_capture(index, backend):
+        attempts.append((index, backend))
+        return first if backend == fake.CAP_DSHOW else second
+
+    fake.VideoCapture = video_capture
+
+    resultado = await CameraCapture().capture_frame()
+
+    assert resultado == b"\x89PNG-camara"
+    assert attempts == [(0, fake.CAP_DSHOW), (0, fake.CAP_ANY)]
+    assert first.released and second.released
+
+
 async def test_capture_frame_fails_when_camera_returns_no_image(monkeypatch):
     capture = _FakeVideoCapture(opened=True, frame=None)
     _install_fake_cv2(monkeypatch, capture)

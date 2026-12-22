@@ -1,0 +1,9 @@
+{
+  "weights_changed": true,
+  "initial_sha256": "3609ae25b2745a4d224eb3484da5dacede28811a22cf4a9349512000caa63c15",
+  "final_sha256": "085768038f7de14df4b7ba5e81a1523a064d379cdf766bfdeb5d0da562517bd6",
+  "steps": 4,
+  "promoted": false,
+  "quality_improved": null,
+  "requires_independent_evaluation": true
+}

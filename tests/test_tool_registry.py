@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from app.interfaces.tool import RiskLevel
 from app.memory.vault import ObsidianVault
@@ -41,7 +41,18 @@ def test_registry_includes_the_non_blocked_tools(tmp_path):
     assert esperadas.issubset(registry.keys())
 
 
+
+
+def test_registry_includes_postgresql_install_tool(tmp_path):
+    registry = build_tool_registry(_vault(tmp_path))
+
+    assert "instalar_postgresql" in registry
+    tool = registry["instalar_postgresql"]
+    assert tool.__class__.__name__ == "InstallPostgreSQLTool"
+    assert tool.risk_level != RiskLevel.BLOCKED
+
 def test_include_blocked_true_adds_blocked_tools(tmp_path):
     registry = build_tool_registry(_vault(tmp_path), include_blocked=True)
 
     assert RunCommandTool.name in registry
+

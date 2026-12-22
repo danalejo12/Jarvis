@@ -1,0 +1,8 @@
+# Python 3.12 recommended. CPU path; install a CUDA build of torch separately
+# from the official PyTorch index for a validated GPU environment.
+torch==2.9.0
+transformers==4.57.1
+peft==0.17.1
+accelerate==1.11.0
+psutil==7.1.2
+safetensors==0.6.2

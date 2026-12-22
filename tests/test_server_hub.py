@@ -249,6 +249,35 @@ async def test_confirm_without_browser_denies():
     ) is False
 
 
+async def test_disconnect_denies_pending_confirmation_instead_of_hanging():
+    hub = WebHub()
+    hub.attach(FakeWS([], raise_at_end=False), asyncio.get_running_loop())
+    pending = asyncio.create_task(hub.confirm("Cambiar un recurso"))
+    await asyncio.sleep(0)
+    assert hub._pending
+    hub.detach()
+    assert await asyncio.wait_for(pending, timeout=1) is False
+    assert not hub._pending
+
+
+async def test_cancel_message_invokes_callback_without_blocking_receive_loop():
+    hub = WebHub()
+    cancelled = []
+    fake = FakeWS([json.dumps({"type": "cancel"}), json.dumps({"type": "ping"})])
+
+    async def on_chat(text):
+        pass
+
+    def on_cancel():
+        cancelled.append(True)
+        return True
+
+    await hub.handle_client(fake, on_chat=on_chat, on_cancel=on_cancel)
+    assert cancelled == [True]
+    assert any(m["type"] == "pong" for m in fake.sent_objects())
+    assert any("acciones ya realizadas" in m.get("entry", {}).get("text", "") for m in fake.sent_objects())
+
+
 async def test_confirm_roundtrip_with_browser_answer():
     hub = WebHub()
     fake = FakeWS([], raise_at_end=False)

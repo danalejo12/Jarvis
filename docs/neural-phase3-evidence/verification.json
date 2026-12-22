@@ -1,0 +1,9 @@
+{
+  "full_suite": "2546 passed, 19 warnings in 394.21s",
+  "focused": "111 passed, 1 warning in 55.30s",
+  "env_unchanged": true,
+  "frozen_protocol_matches": true,
+  "telegram": "running",
+  "health": true,
+  "deployed_adapter": false
+}

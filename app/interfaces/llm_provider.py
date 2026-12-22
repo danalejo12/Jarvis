@@ -35,6 +35,11 @@ class Message:
     # Imágenes adjuntas (Fase 11), como bytes PNG crudos — cada provider las
     # traduce a su propio formato de wire (inline_data/image block/data URI).
     images: list[bytes] = field(default_factory=list)
+    # Internal local-budget metadata. Content before this exact trailing
+    # request is optional reference memory, never mandatory tool evidence.
+    user_request: str | None = None
+    # Internal continuation, not a new user turn for local history eviction.
+    is_control: bool = False
 
 
 @dataclass(frozen=True)

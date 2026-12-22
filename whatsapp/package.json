@@ -8,10 +8,11 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node bridge.js"
+    "start": "node bridge.js",
+    "test": "node --test operations.test.js bridge.test.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.17.16",
+    "@whiskeysockets/baileys": "6.7.24",
     "pino": "^9.5.0"
   }
 }

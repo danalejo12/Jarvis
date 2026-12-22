@@ -5,6 +5,7 @@ from typing import Any
 
 from app.interfaces.tool import RiskLevel, Tool, ToolResult
 from app.memory.vault import CATEGORIES, ObsidianVault
+from app.security.secrets import SecretScanner
 
 _RESULTADO_MAX_CHARS = 300
 
@@ -32,6 +33,13 @@ class SaveNoteTool(Tool):
 
     def __init__(self, vault: ObsidianVault) -> None:
         self._vault = vault
+
+    def risk_for(self, parameters: dict[str, Any]) -> RiskLevel:
+        try:
+            path = self._vault.note_path(parameters.get("categoria", ""), parameters.get("titulo", ""))
+            return RiskLevel.HIGH if path.exists() else RiskLevel.MEDIUM
+        except ValueError:
+            return RiskLevel.HIGH
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         try:
@@ -69,6 +77,8 @@ class ReadNoteTool(Tool):
                 success=False,
                 error=f"No existe la nota '{kwargs['titulo']}' en '{kwargs['categoria']}'.",
             )
+        if SecretScanner().contains_secret(nota.content):
+            return ToolResult(False, error="La nota contiene secretos y no se enviará al modelo.")
         return ToolResult(success=True, output=nota.content)
 
 
@@ -113,9 +123,30 @@ class SearchNotesTool(Tool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         resultados = await asyncio.to_thread(self._vault.search_notes, kwargs["texto"])
+        resultados = [note for note in resultados if not SecretScanner().contains_secret(note.content)]
         if not resultados:
             return ToolResult(success=True, output="No se encontraron notas.")
         resumen = "\n\n".join(
             f"### {nota.category}/{nota.title}\n{nota.content[:_RESULTADO_MAX_CHARS]}" for nota in resultados
         )
         return ToolResult(success=True, output=resumen)
+
+
+class DeleteNoteTool(Tool):
+    name = "borrar_nota"
+    description = "Borra una nota del vault de Obsidian por categoría y título, con confirmación."
+    risk_level = RiskLevel.HIGH
+    input_schema = {"type": "object", "properties": {
+        "categoria": {"type": "string", "enum": list(CATEGORIES)},
+        "titulo": {"type": "string"}}, "required": ["categoria", "titulo"]}
+
+    def __init__(self, vault: ObsidianVault) -> None:
+        self._vault = vault
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        try:
+            deleted = await asyncio.to_thread(self._vault.delete_note, kwargs["categoria"], kwargs["titulo"])
+            return ToolResult(deleted, output="Nota borrada." if deleted else None,
+                              error=None if deleted else "La nota no existe.")
+        except (ValueError, OSError) as exc:
+            return ToolResult(False, error=str(exc))

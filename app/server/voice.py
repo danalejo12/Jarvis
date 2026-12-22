@@ -8,9 +8,8 @@ navegador no puede hacer sin ayuda:
 - `transcribe_bytes(data)`: decodifica el audio grabado por el navegador y
   lo transcribe con Whisper local (`faster-whisper`, vía `decode_audio`
   del propio paquete, que soporta ogg/opus/webm sin binarios externos).
-- `synthesize(text)`: genera el MP3 de la respuesta con las voces
-  neuronales de Edge (`edge-tts`), sin reproducirlo — devuelve los bytes
-  para que el navegador los reproduzca.
+- `synthesize(text)`: genera el MP3 con el proveedor TTS configurado,
+  sin reproducirlo. En modo local usa las voces de Windows y no hace red.
 
 `WebVoice` es agnóstico del transport (HTTP/WebSocket): recibe bytes y
 devuelve texto/bytes. El modelo de Whisper se carga perezosamente (en
@@ -20,6 +19,7 @@ background, vía `load()`) para no bloquear el arranque del servidor.
 from __future__ import annotations
 
 import asyncio
+import threading
 import tempfile
 import uuid
 from pathlib import Path
@@ -45,6 +45,8 @@ class WebVoice:
         self._voice = voice
         self._rate = rate
         self._model: Any = None  # perezoso: WhisperModel(base) tarda ~10s en cargar
+        self._model_lock = threading.Lock()
+        self._inference_lock = threading.Lock()
 
     # --- STT ---------------------------------------------------------------
 
@@ -54,10 +56,10 @@ class WebVoice:
         await asyncio.to_thread(self._ensure_model)
 
     def _ensure_model(self) -> Any:
-        if self._model is None:
-            from faster_whisper import WhisperModel
-
-            self._model = WhisperModel(self._model_size, device="cpu", compute_type="int8")
+        with self._model_lock:
+            if self._model is None:
+                from faster_whisper import WhisperModel
+                self._model = WhisperModel(self._model_size, device="cpu", compute_type="int8")
         return self._model
 
     async def transcribe_bytes(self, data: bytes) -> str:
@@ -80,8 +82,9 @@ class WebVoice:
             ruta.unlink(missing_ok=True)
         if audio.size == 0:
             return ""
-        segments, _info = self._model.transcribe(audio, language=self._language)
-        texto = "".join(segment.text for segment in segments).strip()
+        with self._inference_lock:
+            segments, _info = self._model.transcribe(audio, language=self._language)
+            texto = "".join(segment.text for segment in segments).strip()
         log.info("STT web: Whisper devolvió texto=%r", texto)
         return texto
 
@@ -97,22 +100,14 @@ class WebVoice:
         audio = decode_audio(path)
         if audio.size == 0:
             return ""
-        segments, _info = self._model.transcribe(audio, language=self._language)
-        return "".join(segment.text for segment in segments).strip()
+        with self._inference_lock:
+            segments, _info = self._model.transcribe(audio, language=self._language)
+            return "".join(segment.text for segment in segments).strip()
 
     # --- TTS ---------------------------------------------------------------
 
     async def synthesize(self, text: str) -> bytes:
-        """Sintetiza `text` a MP3 (bytes) con Edge TTS — sin reproducirlo;
-        el navegador lo reproduce con un elemento `<audio>`."""
-        text = text.strip()
-        if not text:
-            return b""
-        import edge_tts
+        """Genera MP3 con el proveedor TTS configurado, sin reproducirlo."""
+        from app.voice.tts.file_synthesis import synthesize_mp3
 
-        communicator = edge_tts.Communicate(text, self._voice, rate=self._rate)
-        chunks: list[bytes] = []
-        async for chunk in communicator.stream():
-            if chunk["type"] == "audio":
-                chunks.append(chunk["data"])
-        return b"".join(chunks)
+        return await synthesize_mp3(text, self._voice, language=self._language or "es", rate=self._rate)

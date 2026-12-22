@@ -1,0 +1,18 @@
+{
+  "verified": true,
+  "experience_id": "717705d226ef4a0ea105d38e373b3d1a",
+  "recovered_after_restart": true,
+  "answer": "19 + 23 = 42",
+  "retrieval_answer": "42",
+  "metrics": {
+    "estimated_input_tokens": 198,
+    "available_tools": 0,
+    "selected_tools": 0,
+    "model": "qwen3:0.6b",
+    "latency_seconds": 27.09247749997303,
+    "prompt_tokens": 190,
+    "completion_tokens": 3,
+    "total_duration_ns": 26370601100
+  },
+  "training_allowed": false
+}

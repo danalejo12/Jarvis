@@ -1,0 +1,9 @@
+__pycache__
+*.pyc
+.coverage
+.local-secret
+*.sqlite3
+*.sqlite3-*
+htmlcov
+.env
+data

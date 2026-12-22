@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Awaitable, Callable
 
 from app.ai.jarvis_core import JarvisCore
@@ -48,6 +49,9 @@ class ApplicationController:
         self._provider_status = provider_status
         self._confirmation = confirmation
         self._speak = speak
+        self._turn_lock = asyncio.Lock()
+        self._active_task: asyncio.Task | None = None
+        self._conversation: list[dict[str, str]] = []
         self._core.on_tool_start = self._on_tool_start
         self._core.on_tool_finished = self._on_tool_finished
 
@@ -178,7 +182,11 @@ class ApplicationController:
     def new_chat(self) -> None:
         """Vacía la conversación activa (`JarvisCore.new_chat()`) y avisa
         para que la GUI limpie la consola — no toca tools/permisos/proveedor."""
+        if self.busy:
+            raise RuntimeError("Hay una tarea en curso. Cancélala antes de iniciar otra conversación.")
         self._core.new_chat()
+        self._conversation.clear()
+        self.events.publish(Event("conversation.reset", {}))
         if self.on_new_chat is not None:
             self.on_new_chat()
         self.events.publish(Event("message.system", {"text": "Nueva conversación iniciada."}))
@@ -207,7 +215,35 @@ class ApplicationController:
             self.on_restart()
 
     async def send_message(self, text: str, *, speak: bool = False) -> str:
+        async with self._turn_lock:
+            self._active_task = asyncio.current_task()
+            try:
+                return await self._send_message(text, speak=speak)
+            except asyncio.CancelledError:
+                self._set(JarvisState.IDLE, "thinking.cancelled")
+                raise
+            finally:
+                self._active_task = None
+
+    @property
+    def busy(self) -> bool:
+        return self._turn_lock.locked()
+
+    @property
+    def active_task(self) -> asyncio.Task | None:
+        return self._active_task
+
+    @property
+    def conversation(self) -> list[dict[str, str]]:
+        return [dict(m) for m in self._conversation[-80:]]
+
+    def _remember(self, role: str, text: str) -> None:
+        self._conversation.append({"role": role, "text": text})
+        self._conversation = self._conversation[-80:]
+
+    async def _send_message(self, text: str, *, speak: bool = False) -> str:
         log.info("INTENT: JarvisCore.think(%r)", text)
+        self._remember("user", text)
         self.events.publish(Event("message.user", {"text": text}))
         self._set(JarvisState.THINKING, "thinking.started")
         try:
@@ -219,6 +255,7 @@ class ApplicationController:
             raise
 
         log.info("RESPUESTA: %r", reply)
+        self._remember("assistant", reply)
         self.events.publish(Event("message.assistant", {"text": reply}))
 
         if speak and self._speak is not None:
@@ -232,6 +269,35 @@ class ApplicationController:
                 self.events.publish(Event("speaking.failed", {}))
             self.events.publish(Event("speaking.finished", {}))
 
+        self._set(JarvisState.IDLE, "thinking.finished")
+        return reply
+
+    async def send_image_message(self, text: str, image: bytes) -> str:
+        async with self._turn_lock:
+            self._active_task = asyncio.current_task()
+            try:
+                return await self._send_image_message(text, image)
+            except asyncio.CancelledError:
+                self._set(JarvisState.IDLE, "thinking.cancelled")
+                raise
+            finally:
+                self._active_task = None
+
+    async def _send_image_message(self, text: str, image: bytes) -> str:
+        """Analiza una imagen recibida por un canal sin evadir JarvisCore."""
+        if not image:
+            raise ValueError("La imagen está vacía.")
+        log.info("INTENT: JarvisCore.think() con una imagen (%d bytes)", len(image))
+        self._remember("user", text)
+        self.events.publish(Event("message.user", {"text": text, "has_image": True}))
+        self._set(JarvisState.THINKING, "thinking.started")
+        try:
+            reply = await self._core.think(text, images=[image])
+        except Exception:
+            self._set(JarvisState.ERROR, "error.occurred", error="No se pudo analizar la imagen.")
+            raise
+        self._remember("assistant", reply)
+        self.events.publish(Event("message.assistant", {"text": reply}))
         self._set(JarvisState.IDLE, "thinking.finished")
         return reply
 

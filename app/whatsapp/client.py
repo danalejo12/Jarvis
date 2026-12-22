@@ -42,10 +42,12 @@ class WhatsAppBridgeClient:
         session_factory: Callable[[], Any] | None = None,
         timeout: float = _DEFAULT_TIMEOUT_SECONDS,
         base_url: str | None = None,
+        token: str = "",
     ) -> None:
         self._base = (base_url or f"http://{host}:{port}").rstrip("/")
         self._session_factory = session_factory
         self._timeout = timeout
+        self._token = token
 
     # --- API pública ------------------------------------------------------
 
@@ -68,7 +70,7 @@ class WhatsAppBridgeClient:
 
     async def send(self, to: str, text: str) -> dict[str, Any]:
         """Envía un mensaje de texto real. Devuelve el ID del mensaje."""
-        return await self._request("POST", "/send", payload={"to": to, "text": text})
+        return await self._request("POST", "/send", payload={"to": to, "text": text}, timeout=60)
 
     async def qr(self) -> dict[str, Any]:
         """QR pendiente de escanear (string) + stage del bridge."""
@@ -82,20 +84,32 @@ class WhatsAppBridgeClient:
         """Desvincula la sesión de WhatsApp actual."""
         return await self._request("POST", "/logout")
 
+    async def message_action(self, to: str, identifier: str, action: str, text: str = "") -> dict[str, Any]:
+        return await self._request("POST", "/message-action", payload={"to": to, "id": identifier, "action": action, "text": text}, timeout=60)
+
+    async def send_file(self, to: str, data: str, filename: str, mimetype: str, caption: str = "") -> dict[str, Any]:
+        return await self._request("POST", "/send-file", payload={"to": to, "data": data, "filename": filename, "mimetype": mimetype, "caption": caption}, timeout=120)
+
     # --- transporte ---------------------------------------------------------
 
-    async def _request(self, method: str, path: str, *, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _request(self, method: str, path: str, *, payload: dict[str, Any] | None = None,
+                       timeout: float | None = None) -> dict[str, Any]:
         session = self._session_factory() if self._session_factory is not None else aiohttp.ClientSession()
         try:
+            extra = {"headers": {"Authorization": "Bearer " + self._token}} if self._token else {}
             if method == "GET":
                 async with session.get(
-                    self._base + path, timeout=aiohttp.ClientTimeout(total=self._timeout)
+                    self._base + path, timeout=aiohttp.ClientTimeout(total=timeout or self._timeout), **extra
                 ) as resp:
                     return await self._read(resp)
             async with session.post(
-                self._base + path, json=payload, timeout=aiohttp.ClientTimeout(total=self._timeout)
+                self._base + path, json=payload, timeout=aiohttp.ClientTimeout(total=timeout or self._timeout), **extra
             ) as resp:
                 return await self._read(resp)
+        except TimeoutError as exc:
+            message = ("La solicitud expiró y el resultado del envío/acción es desconocido. "
+                       "No la repitas automáticamente; comprueba el estado y si el mensaje llegó.") if method == "POST" else "El puente de WhatsApp no respondió a tiempo."
+            raise WhatsAppBridgeError(message) from exc
         except aiohttp.ClientError as exc:
             raise WhatsAppBridgeError(f"No se pudo contactar el bridge de WhatsApp ({exc}).") from exc
         finally:

@@ -16,6 +16,12 @@ _CAPABILITY_TOOLS = {
     "Ejecutar tests reales": ("ejecutar_tests",),
     "Ejecutar comandos": ("ejecutar_comando",),
     "Memoria persistente (Obsidian)": ("guardar_nota", "leer_nota", "buscar_notas"),
+    "Cerebro visible en Obsidian": ("estado_cerebro", "abrir_cerebro"),
+    "Gmail (requiere OAuth)": ("buscar_correo", "gestionar_borrador_correo", "organizar_correo"),
+    "Hotmail/Outlook (requiere vinculación)": ("gestionar_correo_outlook",),
+    "Documentos Word/Excel/PDF": ("generar_documento", "leer_documento", "editar_documento"),
+    "Edición de fotografías": ("editar_imagen",),
+    "WhatsApp (requiere teléfono vinculado)": ("consultar_mensajes_whatsapp", "enviar_mensaje_whatsapp"),
     "Automatizaciones programadas": ("crear_automatizacion", "listar_automatizaciones"),
     "Delegar a agentes especializados": ("delegar_tarea",),
     "Ver la pantalla": ("analizar_pantalla",),
@@ -35,6 +41,7 @@ class JarvisStatusTool(Tool):
     se reporta eso honestamente en vez de inventar un estado."""
 
     name = "estado_jarvis"
+    repeatable_observation = True
     description = (
         "Consulta el estado y las capacidades REALES de JARVIS ahora mismo: "
         "qué herramientas están disponibles de verdad, memoria, "

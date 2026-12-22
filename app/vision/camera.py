@@ -37,24 +37,36 @@ class CameraCapture:
                 "Falta OpenCV para usar la cámara. Instalalo con: pip install -e \".[vision]\""
             ) from exc
 
-        # CAP_DSHOW en Windows: el backend por defecto (MSMF) tarda varios
-        # segundos en abrir algunas webcams.
-        backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
-        camara = cv2.VideoCapture(self._device_index, backend)
-        try:
-            if not camara.isOpened():
-                raise CameraUnavailableError(
-                    f"No se pudo abrir la cámara {self._device_index}. "
-                    "¿Está conectada y no la usa otra aplicación?"
-                )
-            frame = None
-            for _ in range(self._WARMUP_FRAMES):
-                ok, frame = camara.read()
-            if not ok or frame is None:
-                raise CameraUnavailableError("La cámara se abrió pero no entregó imagen.")
-            ok, png = cv2.imencode(".png", frame)
-            if not ok:
-                raise CameraUnavailableError("No se pudo codificar la imagen de la cámara.")
-            return png.tobytes()
-        finally:
-            camara.release()
+        # DirectShow suele abrir antes que MSMF, pero en algunos equipos no
+        # expone cámaras integradas o virtuales. Si falla, CAP_ANY permite a
+        # OpenCV usar el backend que Windows tenga disponible. Cada intento
+        # se libera antes del siguiente para no retener el dispositivo.
+        backends = [cv2.CAP_ANY]
+        if sys.platform == "win32":
+            backends.insert(0, cv2.CAP_DSHOW)
+
+        opened_without_frame = False
+        for backend in dict.fromkeys(backends):
+            camara = cv2.VideoCapture(self._device_index, backend)
+            try:
+                if not camara.isOpened():
+                    continue
+                frame = None
+                for _ in range(self._WARMUP_FRAMES):
+                    ok, frame = camara.read()
+                if not ok or frame is None:
+                    opened_without_frame = True
+                    continue
+                ok, png = cv2.imencode(".png", frame)
+                if not ok:
+                    raise CameraUnavailableError("No se pudo codificar la imagen de la cámara.")
+                return png.tobytes()
+            finally:
+                camara.release()
+
+        if opened_without_frame:
+            raise CameraUnavailableError("La cámara se abrió pero no entregó imagen.")
+        raise CameraUnavailableError(
+            f"No se pudo abrir la cámara {self._device_index} con los backends disponibles. "
+            "¿Está conectada, habilitada en Privacidad de Windows y libre?"
+        )

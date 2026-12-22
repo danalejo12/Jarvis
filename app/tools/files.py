@@ -12,6 +12,9 @@ from app.interfaces.tool import RiskLevel, Tool, ToolResult
 from app.security.file_policy import FileAccessPolicy
 from app.security.secrets import SecretScanner
 
+# Cuánto del archivo recién escrito se le devuelve al modelo para que lo verifique.
+_WRITE_ECHO_CHARS = 1500
+
 
 def _default_policy() -> FileAccessPolicy:
     # El directorio temporal se incluye para que integraciones y pruebas usen
@@ -99,7 +102,19 @@ class WriteFileTool(Tool):
             await asyncio.to_thread(self._write, ruta, contenido)
         except OSError as exc:
             return ToolResult(success=False, error=str(exc))
-        return ToolResult(success=True, output=f"Se escribieron {len(contenido)} caracteres en '{ruta}'.")
+        # Se relee el archivo y se devuelve lo escrito de verdad: así el modelo
+        # compara contra lo que pidió el usuario en vez de afirmar de memoria
+        # un contenido distinto al real (ej. escribir "eggs" y decir "huevos").
+        escrito = await asyncio.to_thread(ruta.read_text, encoding="utf-8")
+        vista = escrito if len(escrito) <= _WRITE_ECHO_CHARS else escrito[:_WRITE_ECHO_CHARS] + "\n[...]"
+        return ToolResult(
+            success=True,
+            output=(
+                f"Se escribieron {len(contenido)} caracteres en '{ruta}'. Contenido real del archivo:\n"
+                f"{vista}\n"
+                "Comprueba que coincide exactamente con lo que pidió el usuario; si no, corrígelo."
+            ),
+        )
 
     @staticmethod
     def _write(ruta: Path, contenido: str) -> None:

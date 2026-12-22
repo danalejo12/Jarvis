@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 from typing import Any
 
 from app.core.logging_setup import get_logger
@@ -11,9 +12,11 @@ log = get_logger("google_auth")
 # "acceso total a Gmail" que Google también ofrece. `gmail.send` es
 # necesario aparte de `gmail.readonly` porque son permisos separados en la
 # consola de Google (leer no habilita enviar).
-SCOPES = [
+GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
+]
+SCOPES = GMAIL_SCOPES + [
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/calendar.readonly",
 ]
@@ -23,7 +26,8 @@ class GoogleAuthError(RuntimeError):
     """`credentials.json` falta, o el usuario nunca completó el consentimiento OAuth."""
 
 
-def load_credentials(credentials_path: Path, token_path: Path) -> Any:
+def load_credentials(credentials_path: Path, token_path: Path, *,
+                     scopes: list[str] | None = None, reauthorize: bool = False) -> Any:
     """Devuelve credenciales OAuth válidas para Gmail/Calendar.
 
     Primera vez: exige `credentials.json` (OAuth client ID "Desktop app"
@@ -43,9 +47,14 @@ def load_credentials(credentials_path: Path, token_path: Path) -> Any:
             "Faltan las librerías de Google. Instalá con: pip install -e \".[google]\""
         ) from exc
 
+    requested = scopes or SCOPES
     creds = None
-    if token_path.exists():
-        creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
+    if token_path.exists() and not reauthorize:
+        if scopes:
+            stored = json.loads(token_path.read_text(encoding="utf-8"))
+            if not set(requested).issubset(set(stored.get("scopes", []))):
+                raise GoogleAuthError("Faltan permisos de gestión de Gmail. Usa autorizar_gmail para ampliar el consentimiento; el token actual se conserva.")
+        creds = Credentials.from_authorized_user_file(str(token_path), requested)
 
     if creds is not None and creds.valid:
         return creds
@@ -63,7 +72,7 @@ def load_credentials(credentials_path: Path, token_path: Path) -> Any:
             "ver README, sección 'Gmail y Calendar'."
         )
 
-    flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
+    flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), requested)
     creds = flow.run_local_server(port=0)
     token_path.parent.mkdir(parents=True, exist_ok=True)
     token_path.write_text(creds.to_json(), encoding="utf-8")
@@ -71,12 +80,14 @@ def load_credentials(credentials_path: Path, token_path: Path) -> Any:
     return creds
 
 
-def build_service(name: str, version: str, credentials_path: Path, token_path: Path) -> Any:
+def build_service(name: str, version: str, credentials_path: Path, token_path: Path,
+                  *, scopes: list[str] | None = None) -> Any:
     """Construye un cliente autenticado de la API de Google pedida
     (`build_service("gmail", "v1", ...)`, `build_service("calendar", "v3", ...)`)."""
     from googleapiclient.discovery import build
 
-    creds = load_credentials(credentials_path, token_path)
+    extra = {"scopes": scopes} if scopes is not None else {}
+    creds = load_credentials(credentials_path, token_path, **extra)
     return build(name, version, credentials=creds)
 
 
@@ -90,6 +101,7 @@ class GoogleServiceMixin:
 
     _api_name: str
     _api_version: str
+    _required_scopes: tuple[str, ...] = ()
 
     def __init__(self, credentials_path: Path, token_path: Path, service: Any | None = None) -> None:
         self._credentials_path = credentials_path
@@ -98,5 +110,6 @@ class GoogleServiceMixin:
 
     def _get_service(self) -> Any:
         if self._service is None:
-            self._service = build_service(self._api_name, self._api_version, self._credentials_path, self._token_path)
+            extra = {"scopes": list(self._required_scopes)} if self._required_scopes else {}
+            self._service = build_service(self._api_name, self._api_version, self._credentials_path, self._token_path, **extra)
         return self._service

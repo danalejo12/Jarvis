@@ -20,6 +20,10 @@ class ProviderUnavailableError(ProviderError):
     pass
 
 
+class ProviderInputError(ProviderError, ValueError):
+    """The request cannot fit/be processed; the provider itself is healthy."""
+
+
 def normalize_provider_error(exc: Exception) -> ProviderError:
     """Clasifica una excepción cruda de cualquier SDK en una de las
     categorías normalizadas de arriba, mirando el tipo y el mensaje — cada
@@ -27,6 +31,8 @@ def normalize_provider_error(exc: Exception) -> ProviderError:
     pena (ni es deseable, por acoplamiento) que este módulo importe las
     jerarquías de excepciones de cada uno.
     """
+    if isinstance(exc, ProviderError):
+        return exc
     texto = str(exc).lower()
     nombre_tipo = type(exc).__name__.lower()
 

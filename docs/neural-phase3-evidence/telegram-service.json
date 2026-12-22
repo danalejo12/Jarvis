@@ -1,0 +1,8 @@
+{
+  "health_ok": true,
+  "telegram": "running",
+  "active_model": "gpt-5.4-mini",
+  "bot_username": "Jarvis_Danalejo_bot",
+  "server_autostart_changed": false,
+  "env_sha256": "ae107d7d153dc27b157494fd2aa56db82d989f9dd773a4f5e5cd5621ab2d8c0c"
+}

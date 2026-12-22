@@ -6,12 +6,14 @@ Tres herramientas registradas en el `build_tool_registry()`:
 - `fetch_url`: fetch de contenido (SAFE) — solo lee una URL.
 - `investigar`: research autónomo (LOW) — hace múltiples búsquedas y fetches.
 
-La dependencia de `httpx` y `duckduckgo_search` es opcional. Si no están
+La dependencia de `httpx` y `ddgs` es opcional. Si no están
 instaladas, las tools no se registran y el resto de JARVIS sigue
 funcionando sin internet. Degradación honesta: nunca fabrican resultados.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 from typing import Any
 
@@ -24,7 +26,8 @@ from app.web.search import web_search
 
 log = get_logger("web_tools")
 
-_MAX_OUTPUT_CHARS = 4000
+# 4000 recortaba casi todo el contenido leído; el LLM "se quedaba corto".
+_MAX_OUTPUT_CHARS = 16000
 
 
 class WebSearchTool(Tool):
@@ -57,8 +60,8 @@ class WebSearchTool(Tool):
         if not query:
             return ToolResult(success=False, error="Se requiere un texto de búsqueda.")
 
-        max_results = min(int(kwargs.get("max_results", 8)), 15)
-        result = web_search(query, max_results=max_results)
+        max_results = max(1, min(int(kwargs.get("max_results", 8)), 15))
+        result = await asyncio.to_thread(web_search, query, max_results=max_results)
 
         if not result.available:
             return ToolResult(success=False, error=result.error)
@@ -111,8 +114,8 @@ class WebFetchTool(Tool):
         if not url:
             return ToolResult(success=False, error="Se requiere una URL.")
 
-        max_chars = int(kwargs.get("max_chars", 12000))
-        result = fetch_url(url, max_chars=max_chars)
+        max_chars = max(1, min(int(kwargs.get("max_chars", 12000)), _MAX_OUTPUT_CHARS))
+        result = await asyncio.to_thread(fetch_url, url, max_chars=max_chars)
 
         if not result.available:
             return ToolResult(success=False, error=result.error)
@@ -148,7 +151,7 @@ class ResearchTool(Tool):
             },
             "max_fetches": {
                 "type": "integer",
-                "description": "Máximo de páginas a leer (default 4, máximo 8).",
+                "description": "Máximo de páginas a leer (default 5, máximo 10).",
             },
         },
         "required": ["query"],
@@ -159,8 +162,10 @@ class ResearchTool(Tool):
         if not query:
             return ToolResult(success=False, error="Se requiere un tema o pregunta.")
 
-        max_fetches = min(int(kwargs.get("max_fetches", 4)), 8)
-        result = research(query, max_fetches=max_fetches)
+        max_fetches = max(1, min(int(kwargs.get("max_fetches", 5)), 10))
+        # research() es bloqueante (red): en un hilo para no congelar el
+        # event loop (Telegram/GUI dejan de responder mientras busca).
+        result = await asyncio.to_thread(research, query, max_fetches=max_fetches)
 
         if not result.available:
             return ToolResult(success=False, error=result.error)

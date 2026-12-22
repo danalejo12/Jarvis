@@ -75,7 +75,7 @@ def test_escribir_excel_con_encabezado_bold(tmp_path):
     ws = wb.active
     assert ws["A1"].value == "Nombre"
     assert ws["A2"].value == "Ana"
-    assert ws["B2"].value == "30"
+    assert ws["B2"].value == 30
     assert ws.max_row == 3
     assert ws["A1"].font.bold is True
     assert ws["A2"].font.bold is not True
@@ -151,7 +151,7 @@ async def test_generar_excel_exitoso(tmp_path, policy):
     result = await tool.execute(tipo="xlsx", ruta=str(tmp_path / "planilla.xlsx"), filas=[["a", "b"], [1, 2]])
     assert result.success is True
     ws = load_workbook(tmp_path / "planilla.xlsx").active
-    assert ws["B2"].value == "2"
+    assert ws["B2"].value == 2
 
 
 async def test_generar_html_exitoso(tmp_path, policy):

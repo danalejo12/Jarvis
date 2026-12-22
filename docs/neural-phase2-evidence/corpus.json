@@ -1,0 +1,10 @@
+{
+  "dataset": "C:\\Users\\velas\\JARVIS\\data\\neural\\phase2\\datasets\\b2d425f2a2cf536d",
+  "version": "b2d425f2a2cf536d9fbdad754ca4f9bf3312d7aea986ec499f2937ccd3ce2ed4",
+  "benchmark": "2e4d5bb788df6efa40499b64ca4b85e4ccf2a92c4e64d34cd434d07a38b6ff38",
+  "train": 58,
+  "validation": 14,
+  "public_curated_examples": 72,
+  "private_conversations_used": 0,
+  "recipe_sha256": "853eeebb65fae427c24be53e4dca6561dd73b95d9b1451c4837f26053ef7fa6e"
+}

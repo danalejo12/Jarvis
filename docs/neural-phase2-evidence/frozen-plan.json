@@ -1,0 +1,48 @@
+{
+  "benchmark_sha256": "2e4d5bb788df6efa40499b64ca4b85e4ccf2a92c4e64d34cd434d07a38b6ff38",
+  "dataset": {
+    "benchmark": "2e4d5bb788df6efa40499b64ca4b85e4ccf2a92c4e64d34cd434d07a38b6ff38",
+    "dataset": "C:\\Users\\velas\\JARVIS\\data\\neural\\phase2\\datasets\\b2d425f2a2cf536d",
+    "private_conversations_used": 0,
+    "public_curated_examples": 72,
+    "recipe_sha256": "853eeebb65fae427c24be53e4dca6561dd73b95d9b1451c4837f26053ef7fa6e",
+    "train": 58,
+    "validation": 14,
+    "version": "b2d425f2a2cf536d9fbdad754ca4f9bf3312d7aea986ec499f2937ccd3ce2ed4"
+  },
+  "evaluation_tasks": 60,
+  "hyperparameters": {
+    "base_model": "Qwen/Qwen3-0.6B",
+    "checkpoint_every": 8,
+    "cuda_visible_devices": "0",
+    "device": "cuda",
+    "gradient_accumulation": 4,
+    "learning_rate": 5e-05,
+    "lora_alpha": 8,
+    "lora_rank": 4,
+    "max_length": 256,
+    "max_output_gib": 1,
+    "max_run_seconds": 1800,
+    "microbatch": 1,
+    "min_disk_free_gib": 5,
+    "min_ram_free_gib": 3,
+    "min_vram_free_gib": 3,
+    "precision": "bfloat16",
+    "quantize_4bit": false,
+    "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "seed": 42,
+    "steps": 24,
+    "validation_every": 4
+  },
+  "inference": {
+    "device": "cuda",
+    "do_sample": false,
+    "max_new_tokens": 128,
+    "precision": "bfloat16",
+    "seed": 123,
+    "warmup": 1
+  },
+  "primary_seed": 42,
+  "replication_seed": 43,
+  "selection": "Primary seed 42 predefined; seed 43 replication, no post-test selection"
+}

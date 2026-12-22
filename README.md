@@ -1,5 +1,30 @@
 # JARVIS
 
+## Manos y cerebro visible
+
+El chat principal recupera memoria real del vault en cada turno y registra
+fuentes y acciones en `Sistema/Cerebro/Inicio.md`, visible desde Obsidian.
+Hay CRUD de borradores y organización de Gmail, un adaptador OAuth para
+Hotmail/Outlook, edición de documentos Word/Excel y fotografías con ajustes
+locales o IA de calidad alta. WhatsApp permite mensajes, archivos y acciones
+sobre mensajes propios observados por el puente. El navegador muestra y
+descarga los artefactos generados.
+
+Las cuentas necesitan vinculación; las capacidades y límites están descritos
+en [la guía de activación](docs/HANDS-AND-BRAIN-SETUP.md). Pide
+«diagnostica mis integraciones» para ver lo que falta. Consulta
+[la verificación](docs/HANDS-AND-BRAIN-VERIFICATION.md) para distinguir pruebas
+locales, APIs simuladas y conexiones aún pendientes.
+
+## Investigación de servicios freelance
+
+Desde Telegram o el navegador: «Ejecuta el workflow Descubrir servicios freelance».
+JARVIS busca enlaces mediante el buscador y propone servicio, alcance, precio
+estimado y borradores; no envía postulaciones ni gasta. Los reportes se guardan
+y se recuperan con `consultar_investigacion_freelance`.
+Upwork requiere integración y caso de uso aprobados para automatizar interacciones.
+Ver [evidencia y límites](docs/FREELANCE-VERIFICATION.md).
+
 Agente de IA personal para Windows: cerebro (LLM), memoria (Obsidian), voz
 (STT/TTS), interfaz y control del computador, orquestados como sistemas
 independientes conectados por interfaces bien definidas.
@@ -508,19 +533,85 @@ siempre piden confirmación explícita, sin excepción.
 
 ## Telegram
 
-`python run_telegram.py` (proceso aparte, no la GUI) expone a JARVIS como
-un bot de Telegram: texto, notas de voz (se transcriben con Whisper
-local) y fotos (se analizan con el modelo de visión configurado).
+`python main.py --server` inicia el navegador y Telegram en el mismo
+proceso cuando hay token y usuarios autorizados. `python run_telegram.py`
+es un acceso al mismo servicio: no crea otro cerebro ni otro polling.
+Texto, notas de voz, fotografías y documentos pasan por un solo controller,
+compartiendo conversación, herramientas, memoria y un único modelo Whisper.
+Los permisos se envían exclusivamente al canal que originó la tarea.
 Requiere `TELEGRAM_BOT_TOKEN` en `.env` (lo da
 [@BotFather](https://t.me/BotFather)).
 
 `TELEGRAM_ALLOWED_USERS` (IDs de Telegram separados por coma, los da
 [@userinfobot](https://t.me/userinfobot)) restringe quién puede usar el
-bot — **vacío significa que cualquiera que le escriba puede usarlo**,
-incluidas tools de riesgo SAFE (leer archivos, git, memoria). Las tools
-de riesgo MEDIO/ALTO se deniegan automáticamente en este modo (no hay
-nadie en una consola para confirmarlas) en vez de colgarse esperando una
-respuesta que nunca llega.
+bot — **vacío impide iniciar el bot**. Los permisos se piden con botones
+Confirmar/Cancelar y solo los IDs autorizados pueden resolverlos. Las
+solicitudes expiran a los 120 segundos; no se ejecuta una acción sin permiso.
+
+El bot atiende las confirmaciones y `/estado` mientras trabaja. Las tareas
+se ejecutan de una en una para no mezclar conversaciones. `/cancelar`
+interrumpe la tarea actual (no deshace acciones ya realizadas) y `/nuevo`
+reinicia la conversación cuando no hay una tarea en curso.
+Los mensajes y respuestas de Telegram aparecen también en el navegador,
+incluso al reconectarse. El historial activo es de la sesión del servidor;
+las notas y registros de negocio siguen persistidos al reiniciar. No se
+restaura automáticamente el chat activo de sesiones anteriores.
+
+Se aceptan adjuntos de hasta 20 MB; se guardan con identificadores nuevos
+en `adjuntos/telegram/` sin confiar en el nombre enviado. Leer un documento
+no autoriza ejecutar su contenido. Esas carpetas se excluyen de Git.
+El navegador ofrece el mismo flujo mediante el botón 📎: escribe la
+instrucción y adjunta una imagen o documento. El trabajo sigue pasando
+por el controller compartido y los permisos del navegador.
+
+`editar_imagen` conserva el original y crea un PNG nuevo. Permite cambios
+locales de tamaño, giro, recorte, brillo y contraste. La operación `ia`
+usa `OPENAI_API_KEY` y `IMAGE_EDIT_MODEL` (default `gpt-image-1`), requiere
+aprobación HIGH e informa que se transferirá la foto y puede haber cargos.
+No se afirma que una cuenta tenga cuota o acceso hasta que el proveedor
+responda correctamente. La implementación usa el endpoint documentado de
+[edición de imágenes de OpenAI](https://developers.openai.com/api/docs/guides/image-generation).
+No se hace una llamada pagada de prueba automáticamente.
+
+`GET /api/capabilities` muestra el catálogo real de herramientas nativas,
+el estado del canal Telegram y las capacidades configuradas, sin tokens.
+`TELEGRAM_INTEGRATED=false` permite desactivar el canal sin detener la web.
+
+Con `TELEGRAM_VOICE_REPLIES=true` (por defecto) responde con texto y audio.
+`/voz on` y `/voz off` cambian el modo de esta sesión. Una nota de voz
+recibida obtiene audio de respuesta también con el modo general desactivado.
+Whisper transcribe localmente; Edge TTS necesita internet y envía el texto
+de la respuesta al servicio de síntesis. Si la síntesis falla se conserva
+la respuesta escrita. Whisper se carga al recibir la primera nota: puede
+tardar más esa vez, sin impedir atender texto o confirmaciones. Instalar web y gráficos con:
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[web,code]"
+```
+
+`ejecutar_codigo` ejecuta Python/JavaScript o crea HTML dentro de
+`jarvis_code/<proyecto>/`. Devuelve salida, errores reales y archivos
+generados. `mostrar_preview` inicia un servidor y captura la página con
+Edge; `detener_preview` lo detiene. **No es un sandbox del sistema:** el
+código corre con tus permisos de Windows y requiere confirmación siempre.
+Las variables de credenciales de JARVIS no se heredan al script, pero esto
+no impide que código aprobado pueda leer archivos del dispositivo.
+
+Telegram envía automáticamente imágenes y documentos recientes mencionados
+en los resultados, limitados a las carpetas de trabajo permitidas. El
+servidor estático escucha en `127.0.0.1` por defecto: **localhost no abre
+desde el teléfono**; allí recibes la captura y los archivos. Una app
+arrancada con un comando debe configurar su propio enlace a loopback.
+No se publica en internet ni se crea un túnel automáticamente.
+
+La búsqueda usa `ddgs` con motores de respaldo, lee páginas en paralelo,
+prioriza contenido principal y conserva resúmenes del buscador si una
+página bloquea el acceso. Esos resúmenes se distinguen de la página leída;
+una URL accesible no prueba por sí sola la veracidad de una afirmación.
+
+Prueba real sin mandar mensajes: `.venv\Scripts\python -m scripts.smoke_cowork`.
+Genera un gráfico y HTML de muestra, prueba búsqueda y audio y cierra su
+preview al finalizar.
 
 ## Offline
 
@@ -563,3 +654,57 @@ contexto cada vez que arrancas JARVIS — son la "memoria activa" que ya
 conoce sin buscar. El resto de categorías las encuentra buscando
 (`buscar_notas`) cuando hace falta. `OBSIDIAN_VAULT_PATH` en `.env` (por
 defecto `./JARVIS_VAULT`) apunta a dónde vive el vault.
+# Evolución neuronal local
+
+La integración inicial reutiliza el router, permisos e interfaces existentes.
+Actívala en una sesión PowerShell con:
+
+```powershell
+.\scripts\start_neural.ps1
+# Interfaz web existente, mismo perfil local:
+.\scripts\start_neural.ps1 -JarvisArgs '--server'
+```
+
+Requiere Ollama activo y el modelo de `OLLAMA_MODEL` (`.env`) instalado. El perfil usa ese modelo
+cuantizado local, activa experiencias y bloquea fallback externo sin cambiar
+tu `.env`. Para comprobarlo con estado aislado:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.learning.cli --database data/neural/smoke.db smoke
+.\.venv\Scripts\python.exe scripts/smoke_neural.py
+```
+
+Las respuestas son **pendientes de verificación**. Una respuesta guardada no
+es una red entrenada. Solo el operador puede aprobar experiencias desde
+la CLI; esa capacidad no se registra como herramienta del modelo:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.learning.cli search "Python"
+.\.venv\Scripts\python.exe -m app.learning.cli show ID
+.\.venv\Scripts\python.exe -m app.learning.cli verify ID --evidence "Revisado: pruebas independientes correctas"
+# Añadir --allow-training solo tras revisar contenido, permisos y secretos.
+.\.venv\Scripts\python.exe -m app.learning.cli correct ID --response "Respuesta corregida"
+.\.venv\Scripts\python.exe -m app.learning.cli delete ID
+.\.venv\Scripts\python.exe -m app.learning.cli export data/experiencias-autorizadas.jsonl
+.\.venv\Scripts\python.exe -m app.learning.cli dataset data/neural/datasets
+```
+
+El chat local recupera automáticamente experiencias verificadas; un proveedor
+externo no recibe esa memoria nueva. Corregir un registro revoca su
+verificación y permiso de entrenamiento. Apagar `LEARNING_ENABLED` pausa la
+captura y recuperación. No se ejecuta entrenamiento automático mientras
+trabajas. El filtro de secretos es defensivo y no puede reconocer toda
+información confidencial: revisa los ejemplos antes de autorizarlos.
+
+Consulta [auditoría y evidencias](docs/NEURAL-EVOLUTION.md) y el
+[laboratorio LoRA aislado](lab/README.md) para entrenar y comparar adaptadores.
+
+La [fase 2](docs/NEURAL-EVOLUTION-PHASE2.md) añade CUDA comprobada en Windows,
+dos entrenamientos GPU, una evaluación independiente de 60 tareas y un
+registro de promoción con aprobación/rollback. Los candidatos medidos no
+superaron las guardas de calidad y seguridad; el modelo original se conserva.
+Los comandos reproducibles están en [lab/PHASE2.md](lab/PHASE2.md).
+
+La [continuación fase3](docs/NEURAL-EVOLUTION-PHASE3.md) añade datos de
+desarrollo/final separados y un objetivo de conservación CE+KL. Los nuevos
+candidatos tampoco demostraron mejora suficiente; permanecen aislados.

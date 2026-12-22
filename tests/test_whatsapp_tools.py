@@ -72,7 +72,7 @@ def _fail_start(message="WHATSAPP_BRIDGE_START_FAILED: crash"):
 # --- build_whatsapp_tools --------------------------------------------------------
 
 
-def test_build_whatsapp_tools_registers_the_four_tools():
+def test_build_whatsapp_tools_registers_the_available_tools():
     tools = build_whatsapp_tools(_FakeService())
 
     names = {t.name for t in tools}
@@ -81,6 +81,8 @@ def test_build_whatsapp_tools_registers_the_four_tools():
         "vincular_whatsapp",
         "enviar_mensaje_whatsapp",
         "consultar_mensajes_whatsapp",
+        "gestionar_mensaje_whatsapp",
+        "enviar_archivo_whatsapp",
     }
 
 
@@ -192,14 +194,17 @@ async def test_qr_still_generating_no_qr_yet():
     assert "todavía no generó" in result.error
 
 
-async def test_qr_ready_for_scan():
+async def test_qr_ready_for_scan(tmp_path):
     service = _FakeService(qr={"stage": "waiting_for_scan", "qr": "ME ES UN QR"})
 
-    result = await WhatsAppQrTool(service).execute()
+    result = await WhatsAppQrTool(service, workspace=tmp_path).execute()
 
     assert result.success is True
     assert "Escaneá este QR" in result.output
-    assert "data=ME%20ES%20UN%20QR" in result.output
+    assert "ME ES UN QR" not in result.output
+    assert "qrserver" not in result.output
+    assert "Imagen local:" in result.output
+    assert len(list((tmp_path / "imagenes").glob("whatsapp-qr-*.png"))) == 1
 
 
 def test_send_confirmation_details():

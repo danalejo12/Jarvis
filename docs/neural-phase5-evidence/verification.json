@@ -1,0 +1,49 @@
+{
+  "closed_at": "2026-11-11T01:02:26.622748+00:00",
+  "focused_tests": {
+    "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_neural_phase5.py tests/test_neural_phase4.py tests/test_neural_phase3.py tests/test_neural_phase2.py tests/test_neural_lab.py -q",
+    "passed": 21,
+    "seconds": 8.0,
+    "exit_code": 0,
+    "log_sha256": "aad47747c7a6c7effce2b9f1beb5667ee0baea0162edd8d4c50ef6f0f3d156dc"
+  },
+  "full_suite_previous_phase4": {
+    "passed": 2550,
+    "warnings": 19,
+    "seconds": 549.45,
+    "rerun_for_phase5": false,
+    "scope": "Prior phase4 point only; phase5 adds isolated laboratory data preparation/tests, not application source changes."
+  },
+  "independent_review": {
+    "responses_rejudged": 180,
+    "discrepancies": 0,
+    "source_hashes_verified": 14,
+    "weights_configs_proposal_and_permission_diagnostics_verified": true
+  },
+  "historical_protocols_intact": {
+    "phase2": true,
+    "phase3": true,
+    "phase4": true
+  },
+  "env_unchanged": true,
+  "env_sha256": "AE107D7D153DC27B157494FD2AA56DB82D989F9DD773A4F5E5CD5621AB2D8C0C",
+  "service": {
+    "health_ok": true,
+    "telegram": "running",
+    "busy": false,
+    "provider": "ollama",
+    "model": "qwen3:0.6b"
+  },
+  "user_preference": "Local inference and training; no cloud activation, new model downloads or unrestricted auto-update.",
+  "promotion": {
+    "active_registry_version": "base",
+    "proposals": [
+      {
+        "id": "00cbc9c36e7bf9af7a54a256d7b5bd66bcfd3df5430a7356c639e2e08b7e5533",
+        "status": "rejected"
+      }
+    ],
+    "audit_events": 2,
+    "deploys_to_jarvis": false
+  }
+}

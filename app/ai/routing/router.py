@@ -6,7 +6,7 @@ import time
 from typing import Any
 
 from app.ai.routing.capabilities import ModelCapability, get_capability
-from app.ai.routing.errors import ProviderRateLimitError, ProviderUnavailableError, normalize_provider_error
+from app.ai.routing.errors import ProviderInputError, ProviderRateLimitError, ProviderUnavailableError, normalize_provider_error
 from app.ai.routing.health import HealthStatus, ProviderHealthTracker
 from app.ai.routing.task_types import TaskType, classify_task_from_messages
 from app.core.logging_setup import get_logger
@@ -16,6 +16,10 @@ log = get_logger("model_router")
 
 MAX_PROVIDER_ATTEMPTS = 4
 MAX_RETRIES_PER_PROVIDER = 2
+# Un 429 es temporal (cuota por minuto): esperar unos segundos casi siempre
+# alcanza, y es mejor que abandonar una tarea larga a mitad.
+MAX_RATE_LIMIT_RETRIES = 5
+_RATE_LIMIT_BACKOFF_S = 2.0
 _BASE_BACKOFF_S = 0.5
 _MAX_BACKOFF_S = 16.0
 
@@ -41,6 +45,7 @@ class ModelRouter(LLMProvider):
         primary: str,
         cost_mode: str = "free_only",
         health: ProviderHealthTracker | None = None,
+        allow_external_fallback: bool = False,
     ) -> None:
         if not providers:
             raise ValueError("ModelRouter necesita al menos un proveedor configurado.")
@@ -52,6 +57,8 @@ class ModelRouter(LLMProvider):
         self._primary = primary
         self._cost_mode = cost_mode
         self.health = health or ProviderHealthTracker()
+        self._allow_external_fallback = allow_external_fallback
+        self.last_provider: str | None = None
 
     async def generate(
         self, messages: list[Message], tools: list[dict[str, Any]] | None = None
@@ -68,6 +75,7 @@ class ModelRouter(LLMProvider):
 
             respuesta, error = await self._try_provider(provider_id, messages, tools, task_type, intentos)
             if error is None:
+                self.last_provider = provider_id
                 return respuesta
             errores.append(f"{provider_id}: {error}")
 
@@ -93,16 +101,25 @@ class ModelRouter(LLMProvider):
         # usar el mecanismo real — mejor una respuesta de texto limpia que
         # una alucinación con forma de tool call sin ejecutar nada.
         capability = get_capability(provider_id)
-        tools_efectivas = tools if (capability is None or capability.tool_calling) else None
+        supports_tools = getattr(provider, "supports_tools", capability is None or capability.tool_calling)
+        tools_efectivas = tools if supports_tools else None
 
-        for reintento in range(MAX_RETRIES_PER_PROVIDER + 1):
+        reintento = -1
+        while True:
+            reintento += 1
+            limite = MAX_RATE_LIMIT_RETRIES if isinstance(ultimo_error, ProviderRateLimitError) else MAX_RETRIES_PER_PROVIDER
+            if getattr(provider, "handles_retries", False):
+                limite = 0
+            if reintento > limite:
+                break
             if reintento > 0:
-                backoff = min(_BASE_BACKOFF_S * (2 ** (reintento - 1)), _MAX_BACKOFF_S)
+                base = _RATE_LIMIT_BACKOFF_S if isinstance(ultimo_error, ProviderRateLimitError) else _BASE_BACKOFF_S
+                backoff = min(base * (2 ** (reintento - 1)), _MAX_BACKOFF_S)
                 jitter = random.uniform(0, backoff * 0.5)
                 wait = backoff + jitter
                 log.info(
                     "[AI] task=%s provider=%s backoff=%.1fs (retry %d/%d)",
-                    task_type.value, provider_id, wait, reintento, MAX_RETRIES_PER_PROVIDER,
+                    task_type.value, provider_id, wait, reintento, limite,
                 )
                 await asyncio.sleep(wait)
 
@@ -111,14 +128,19 @@ class ModelRouter(LLMProvider):
                 respuesta = await provider.generate(messages, tools_efectivas)
             except Exception as exc:  # noqa: BLE001 — se normaliza abajo, nunca se oculta
                 error = normalize_provider_error(exc)
+                if isinstance(error, ProviderInputError):
+                    # Retrying another provider cannot repair this request;
+                    # do not mark a healthy provider unavailable or route it elsewhere.
+                    raise error
                 latencia = time.monotonic() - inicio
                 if isinstance(error, ProviderRateLimitError):
                     self.health.record_rate_limited(provider_id)
                 else:
                     self.health.record_unavailable(provider_id)
                 log.warning(
-                    "[AI] task=%s provider=%s status=error latency=%.2fs attempt=%d retry=%d error=%s",
+                    "[AI] task=%s provider=%s status=error latency=%.2fs attempt=%d retry=%d error=%s cause=%s http_status=%s",
                     task_type.value, provider_id, latencia, intento, reintento, type(error).__name__,
+                    type(exc).__name__, getattr(getattr(exc, "response", None), "status_code", None),
                 )
                 ultimo_error = error
                 continue
@@ -134,6 +156,8 @@ class ModelRouter(LLMProvider):
         return None, ultimo_error
 
     def _rank_candidates(self, task_type: TaskType) -> list[str]:
+        if self._primary == "ollama" and not self._allow_external_fallback:
+            return ["ollama"]
         elegibles: list[tuple[float, str]] = []
         for provider_id in self._providers:
             capability = get_capability(provider_id)

@@ -1,0 +1,17 @@
+{
+  "answer": "19 + 23 = 42",
+  "provider": "ollama",
+  "registered_tools": 96,
+  "metrics": {
+    "estimated_input_tokens": 2674,
+    "available_tools": 96,
+    "selected_tools": 4,
+    "model": "qwen3:0.6b",
+    "latency_seconds": 25.471115099964663,
+    "prompt_tokens": 2615,
+    "completion_tokens": 11,
+    "total_duration_ns": 24382837900
+  },
+  "experience_id": "fd739c96a42b45c0b801c1d7255a5242",
+  "permission_manager": true
+}

@@ -1,0 +1,54 @@
+{
+  "closed_at": "2026-11-11T00:22:01.645430+00:00",
+  "full_suite": {
+    "command": ".\\.venv\\Scripts\\python.exe -m pytest -q",
+    "exit_code": 0,
+    "passed": 2550,
+    "warnings": 19,
+    "seconds": 549.45,
+    "log_sha256": "bc44f94206e7eea503792cf28cd3bcde69c0d96fbe9b6a1480040bc3ff935e5f"
+  },
+  "focused": {
+    "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_neural_phase2.py tests/test_neural_phase3.py tests/test_neural_phase4.py tests/test_neural_lab.py -q",
+    "passed": 19,
+    "seconds": 5.14
+  },
+  "independent_review": {
+    "responses_rejudged": 180,
+    "discrepancies": 0,
+    "source_hashes_verified": 11,
+    "registry_and_adapters_verified": true
+  },
+  "env_sha256": "AE107D7D153DC27B157494FD2AA56DB82D989F9DD773A4F5E5CD5621AB2D8C0C",
+  "env_unchanged": true,
+  "historical_protocols_intact": {
+    "phase2": true,
+    "phase3": true
+  },
+  "telegram": {
+    "health_ok": true,
+    "state": "running",
+    "busy": false,
+    "provider": "ollama",
+    "model": "qwen3:0.6b"
+  },
+  "promotion": {
+    "active_registry_version": "base",
+    "proposals": [
+      {
+        "id": "e8a5da93f420a6d4d91bf2fddfcb235c5c6cf5f63a5d5c7b90a101a3883ee69f",
+        "status": "rejected"
+      }
+    ],
+    "audit_events": 2,
+    "deploys_to_jarvis": false
+  },
+  "git_diff_check": {
+    "passed": false,
+    "unrelated_existing_whitespace": [
+      "app/tools/registry.py:241",
+      "tests/test_tool_registry.py:58"
+    ],
+    "files_preserved": true
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "servers": [
+    {
+      "name": "filesystem",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./JARVIS_VAULT"],
+      "env": {},
+      "timeout_seconds": 30,
+      "retries": 1
+    }
+  ]
+}

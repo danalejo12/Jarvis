@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+
+import app.web.research as research_mod
 from pathlib import Path
 
 import pytest
@@ -37,6 +39,7 @@ def test_fetch_sin_httpx_degrada(monkeypatch):
 
 
 def test_search_sin_duckduckgo_degrada(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ddgs", None)
     mod = _load_isolated("app/web/search.py", "_search_sin_ddg", monkeypatch, "duckduckgo_search")
     assert mod._HAS_DDG is False
     r = mod.web_search("python")
@@ -72,12 +75,13 @@ def test_extract_domain_url_imparseable(monkeypatch):
 
 def test_build_summary_preview_truncado_y_snippet():
     fuentes = [
-        ResearchSource(url="https://a", title="A", snippet="", fetched_text="x" * 900, trust_score=0.95),
+        ResearchSource(url="https://a", title="A", snippet="", fetched_text="x" * (research_mod._PREVIEW_CHARS + 100), trust_score=0.95),
         ResearchSource(url="https://b", title="B", snippet="solo snippet", fetched_text="", trust_score=0.75),
         ResearchSource(url="https://c", title="C", snippet="", fetched_text="", trust_score=0.1),
     ]
     texto = _build_summary("q", fuentes, [])
-    assert "x" * 800 + "..." in texto and "x" * 801 not in texto
+    n = research_mod._PREVIEW_CHARS
+    assert "x" * n + "..." in texto and "x" * (n + 1) not in texto
     assert "[alta] A" in texto and "[media] B" in texto and "[baja] C" in texto
     assert "\nsolo snippet\n" in texto
 
@@ -88,7 +92,7 @@ def test_build_summary_preview_truncado_y_snippet():
 async def test_web_search_tool_resultado_sin_snippet_y_truncado(monkeypatch):
     resultados = [WebResult(title=f"T{i}", url=f"https://s/{i}", snippet="") for i in range(3)]
     resultados.append(WebResult(title="Largo", url="https://l", snippet="z" * 300))
-    resultados += [WebResult(title="y" * 300, url="https://y", snippet="w" * 150) for _ in range(12)]
+    resultados += [WebResult(title="y" * 3000, url="https://y", snippet="w" * 150) for _ in range(12)]
     monkeypatch.setattr(wr, "web_search", lambda q, max_results: WebSearchResult(query=q, results=resultados))
     r = await wr.WebSearchTool().execute(query="q", max_results=20)
     assert r.success is True
@@ -101,7 +105,7 @@ async def test_web_search_tool_resultado_sin_snippet_y_truncado(monkeypatch):
 async def test_web_fetch_tool_trunca(monkeypatch):
     monkeypatch.setattr(
         wr, "fetch_url",
-        lambda url, max_chars: FetchResult(url=url, title="T", text="a" * 5000),
+        lambda url, max_chars: FetchResult(url=url, title="T", text="a" * (wr._MAX_OUTPUT_CHARS + 1000)),
     )
     r = await wr.WebFetchTool().execute(url="https://example.com")
     assert r.success is True and r.output.startswith("# T\n")
@@ -110,7 +114,7 @@ async def test_web_fetch_tool_trunca(monkeypatch):
 
 async def test_research_tool_trunca(monkeypatch):
     monkeypatch.setattr(
-        wr, "research", lambda q, max_fetches: ResearchResult(query=q, summary="r" * 5000)
+        wr, "research", lambda q, max_fetches: ResearchResult(query=q, summary="r" * (wr._MAX_OUTPUT_CHARS + 1000))
     )
     r = await wr.ResearchTool().execute(query="tema", max_fetches=50)
     assert r.output == "r" * wr._MAX_OUTPUT_CHARS + "\n\n[...truncado...]"

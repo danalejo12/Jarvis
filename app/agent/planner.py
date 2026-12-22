@@ -33,6 +33,9 @@ class PlanStep:
     attempts: int = 0
     result: str | None = None
     error: str | None = None
+    # Criterio verificable de "paso terminado" (planes generados por el
+    # LLM). Vacío en los planes determinísticos, que no cambian.
+    done_when: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +47,7 @@ class PlanStep:
             "attempts": self.attempts,
             "result": self.result,
             "error": self.error,
+            "done_when": self.done_when,
         }
 
     @classmethod
@@ -57,6 +61,7 @@ class PlanStep:
             attempts=data.get("attempts", 0),
             result=data.get("result"),
             error=data.get("error"),
+            done_when=data.get("done_when", ""),
         )
 
 

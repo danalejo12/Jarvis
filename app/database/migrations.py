@@ -175,6 +175,131 @@ CREATE TABLE IF NOT EXISTS workflow_definitions (
 );
 """
 
+# Núcleo del Autonomous Income Engine. Las oportunidades guardan evidencia
+# separada de las estimaciones: una hipótesis comercial nunca puede presentarse
+# como demanda verificada solo porque alguien asignó una puntuación alta.
+_M6_BUSINESS_OPPORTUNITIES = """
+CREATE TABLE IF NOT EXISTS business_opportunities (
+    opportunity_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    problem TEXT NOT NULL,
+    target_customer TEXT NOT NULL,
+    evidence TEXT NOT NULL DEFAULT '[]',
+    estimates TEXT NOT NULL DEFAULT '{}',
+    score REAL,
+    confidence REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_opportunities_status
+    ON business_opportunities (status, score DESC);
+"""
+
+_M7_BUSINESS_RESEARCH_REPORTS = """
+CREATE TABLE IF NOT EXISTS business_research_reports (
+    report_id TEXT PRIMARY KEY,
+    query TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    sources TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_research_reports_created
+    ON business_research_reports (created_at DESC);
+"""
+
+# Planes derivados de oportunidades ya validadas. El contenido completo se
+# conserva como JSON para que las tareas, dependencias y gates formen una
+# instantánea auditable aun cuando el planificador evolucione.
+_M8_BUSINESS_PLANS = """
+CREATE TABLE IF NOT EXISTS business_plans (
+    plan_id TEXT PRIMARY KEY,
+    opportunity_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL,
+    plan_data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_plans_opportunity
+    ON business_plans (opportunity_id, updated_at DESC);
+"""
+
+# CRM local del Sales Engine. Almacena solo datos que el usuario registra y
+# estados del embudo; no es una cola de envíos ni automatiza contacto alguno.
+_M9_BUSINESS_CRM = """
+CREATE TABLE IF NOT EXISTS business_leads (
+    lead_id TEXT PRIMARY KEY,
+    organization TEXT NOT NULL,
+    contact_name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    opportunity_id TEXT,
+    stage TEXT NOT NULL,
+    estimated_value REAL,
+    next_action TEXT NOT NULL DEFAULT '',
+    next_action_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_leads_stage
+    ON business_leads (stage, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_business_leads_opportunity
+    ON business_leads (opportunity_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS business_lead_notes (
+    note_id TEXT PRIMARY KEY,
+    lead_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_lead_notes_lead
+    ON business_lead_notes (lead_id, created_at ASC);
+"""
+
+# Libro financiero deliberadamente manual. No representa el estado de una
+# cuenta bancaria ni una pasarela de pagos: cada fila conserva su procedencia
+# para que los cálculos posteriores no inventen ingresos o gastos.
+_M10_BUSINESS_FINANCE = """
+CREATE TABLE IF NOT EXISTS business_finance_entries (
+    entry_id TEXT PRIMARY KEY,
+    entry_type TEXT NOT NULL,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL,
+    category TEXT NOT NULL,
+    description TEXT NOT NULL,
+    opportunity_id TEXT,
+    occurred_at TEXT NOT NULL,
+    provenance TEXT NOT NULL DEFAULT 'manual',
+    recorded_at TEXT NOT NULL,
+    CHECK (entry_type IN ('income', 'expense')),
+    CHECK (amount > 0),
+    CHECK (provenance = 'manual')
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_finance_entries_scope
+    ON business_finance_entries (currency, opportunity_id, occurred_at DESC);
+"""
+
+_M11_BUSINESS_EXPERIMENTS = """
+CREATE TABLE IF NOT EXISTS business_experiments (
+    experiment_id TEXT PRIMARY KEY,
+    opportunity_id TEXT,
+    status TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    experiment_data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_experiments_status
+    ON business_experiments (status, updated_at DESC);
+"""
+
 #: Orden de aplicación. Agregar siempre al final, nunca renumerar.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline_audit_and_conversations", _M1_BASELINE),
@@ -182,6 +307,25 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(3, "documents_and_chunks", _M3_DOCUMENTS_AND_CHUNKS),
     Migration(4, "workflow_runs", _M4_WORKFLOW_RUNS),
     Migration(5, "workflow_definitions", _M5_WORKFLOW_DEFINITIONS),
+    Migration(6, "business_opportunities", _M6_BUSINESS_OPPORTUNITIES),
+    Migration(7, "business_research_reports", _M7_BUSINESS_RESEARCH_REPORTS),
+    Migration(8, "business_plans", _M8_BUSINESS_PLANS),
+    Migration(9, "business_crm", _M9_BUSINESS_CRM),
+    Migration(10, "business_finance", _M10_BUSINESS_FINANCE),
+    Migration(11, "business_experiments", _M11_BUSINESS_EXPERIMENTS),
+    Migration(12, "verified_learning_experiences", """
+CREATE TABLE IF NOT EXISTS learning_experiences (
+    id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
+    prompt TEXT NOT NULL, response TEXT NOT NULL, model TEXT NOT NULL,
+    category TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+    verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0,1)),
+    training_allowed INTEGER NOT NULL DEFAULT 0 CHECK(training_allowed IN (0,1)),
+    evidence TEXT NOT NULL DEFAULT '', verifier TEXT NOT NULL DEFAULT '',
+    verified_at TEXT,
+    CHECK(training_allowed=0 OR verified=1)
+);
+CREATE INDEX IF NOT EXISTS idx_learning_verified ON learning_experiences(verified, created_at);
+"""),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

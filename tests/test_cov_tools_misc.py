@@ -426,6 +426,8 @@ def test_registry_con_whatsapp(tmp_path):
         "vincular_whatsapp",
         "enviar_mensaje_whatsapp",
         "consultar_mensajes_whatsapp",
+        "gestionar_mensaje_whatsapp",
+        "enviar_archivo_whatsapp",
     ]
 
 

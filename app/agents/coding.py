@@ -11,7 +11,11 @@ from app.agents.specs import AGENT_SPECS, AgentSpec
 # `ejecutar_tests` la evidencia de que "terminó" es real. No se agregan
 # aquí tools ajenas a la especialidad (nada de gmail/calendar/ventas).
 CODING_PERMISOS_EXTRA = frozenset(
-    {"opencode_iniciar", "opencode_estado", "git", "ejecutar_tests"}
+    {
+        "opencode_iniciar", "opencode_estado", "git", "ejecutar_tests",
+        # Probar código y mostrar el resultado (gráfico/página) al usuario.
+        "ejecutar_codigo", "mostrar_preview", "detener_preview",
+    }
 )
 
 
@@ -21,11 +25,14 @@ def coding_spec() -> AgentSpec:
     tests) en el system prompt y con las tools de ejecución habilitadas."""
     base = AGENT_SPECS["coding"]
     prompt = base.system_prompt.rstrip() + (
-        "\n\nPara implementar usás el trabajador autónomo de código "
+        "\n\nPara scripts, cálculos, gráficos y páginas sencillas usás ejecutar_codigo "
+        "y mostrar_preview: ejecutá y verificá el resultado real, no entregues solo un bloque de código. "
+        "Devolvé las rutas de los archivos generados, la URL local y la captura. "
+        "Para implementar cambios amplios en repositorios usás el trabajador autónomo de código "
         "(opencode_iniciar); hacés commits breves con git y validás cada "
         "cambio con ejecutar_tests. Nunca declares la tarea lista sin que "
         "ejecutar_tests haya pasado: la evidencia es el resultado real del "
-        "test, no tu palabra."
+        "test, no tu palabra. Nunca hagas commits, pushes ni publicaciones sin autorización."
     )
     return AgentSpec(
         id=base.id,

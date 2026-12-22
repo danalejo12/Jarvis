@@ -1,0 +1,14 @@
+.env
+.venv/
+data/
+**/__pycache__/
+**/*.pyc
+**/.coverage*
+**/htmlcov/
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo
+**/*.sqlite3
+**/.pytest_cache/
+test-results/
+

@@ -6,7 +6,7 @@ import pytest
 
 from app.ai.routing.errors import ProviderUnavailableError
 from app.ai.routing.health import HealthStatus
-from app.ai.routing.router import MAX_PROVIDER_ATTEMPTS, MAX_RETRIES_PER_PROVIDER, ModelRouter
+from app.ai.routing.router import MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_RETRIES, MAX_RETRIES_PER_PROVIDER, ModelRouter
 from app.ai.routing.task_types import TaskType
 from app.interfaces.llm_provider import LLMProvider, LLMResponse, Message
 
@@ -40,6 +40,27 @@ async def test_routes_to_primary_when_it_succeeds():
     assert primary.calls == 1
 
 
+async def test_input_error_does_not_retry_or_fall_back_to_another_provider():
+    from app.ai.routing.errors import ProviderInputError
+    error = ProviderInputError("Contexto local demasiado largo")
+    primary = _FakeProvider(error=error)
+    fallback = _FakeProvider(LLMResponse(content="No debe llamarse"))
+    router = ModelRouter({"google": primary, "groq": fallback}, primary="google", cost_mode="any")
+    with pytest.raises(ProviderInputError) as caught:
+        await router.generate(_messages())
+    assert caught.value is error
+    assert primary.calls == 1 and fallback.calls == 0
+    assert router.health.status("google") == HealthStatus.UNKNOWN
+
+
+@pytest.fixture(autouse=True)
+def _sin_esperas(monkeypatch):
+    async def _no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("app.ai.routing.router.asyncio.sleep", _no_sleep)
+
+
 async def test_falls_back_to_next_provider_on_error():
     primary = _FakeProvider(error=RuntimeError("429 rate limited"))
     fallback = _FakeProvider(LLMResponse(content="respuesta de groq"))
@@ -48,9 +69,9 @@ async def test_falls_back_to_next_provider_on_error():
     result = await router.generate(_messages())
 
     assert result.content == "respuesta de groq"
-    # MAX_RETRIES_PER_PROVIDER=2: reintenta dos veces con el mismo proveedor
-    # antes de pasar al siguiente.
-    assert primary.calls == MAX_RETRIES_PER_PROVIDER + 1
+    # Un 429 es temporal: se reintenta más veces (MAX_RATE_LIMIT_RETRIES) con
+    # el mismo proveedor antes de pasar al siguiente.
+    assert primary.calls == MAX_RATE_LIMIT_RETRIES + 1
     assert fallback.calls == 1
 
 
@@ -227,3 +248,11 @@ async def test_generate_routes_an_image_bearing_message_to_a_vision_capable_prov
     assert resultado.content == "veo un dashboard"
     assert groq.calls == 0
     assert google.calls == 1
+
+
+async def test_non_rate_limit_errors_keep_short_retries():
+    primary = _FakeProvider(error=RuntimeError("503 unavailable"))
+    fallback = _FakeProvider(LLMResponse(content="ok"))
+    router = ModelRouter({"google": primary, "groq": fallback}, primary="google")
+    assert (await router.generate(_messages())).content == "ok"
+    assert primary.calls == MAX_RETRIES_PER_PROVIDER + 1
