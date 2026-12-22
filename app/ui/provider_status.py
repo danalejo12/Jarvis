@@ -5,6 +5,7 @@ import urllib.request
 from app.ai.routing.health import HealthStatus
 from app.ai.routing.router import ModelRouter
 from app.core.config import Settings
+from app.core.local_model_health import local_model_problem
 
 # Movido acá desde main.py (antes `_ALL_PROVIDER_IDS`, privado) para que el
 # panel de proveedores de la GUI y el diagnóstico `--providers` de main.py
@@ -67,7 +68,12 @@ def build_provider_status(settings: Settings, router: ModelRouter | None) -> lis
             status = HealthStatus.PENDING_VALIDATION
             texto = _GENERIC_TEXT[HealthStatus.PENDING_VALIDATION]
         elif provider_id == "ollama":
-            texto = _ollama_status_text(settings, status)
+            # El supervisor prueba una generación real; /api/tags puede
+            # responder aunque ningún modelo consiga arrancar.
+            problema = local_model_problem()
+            if problema:
+                status = HealthStatus.DEGRADED
+            texto = f"DEGRADADO: {problema}" if problema else _ollama_status_text(settings, status)
         else:
             texto = _GENERIC_TEXT[status]
 

@@ -30,6 +30,7 @@ from aiohttp import web
 from app.application.controller import ApplicationController
 from app.application.events import Event, EventBus
 from app.application.state import JarvisState
+from app.core.local_model_health import read_health
 from app.core.logging_setup import get_logger
 from app.server.hub import WebHub
 from app.server.voice import WebVoice
@@ -279,7 +280,12 @@ class WebServer:
 
     async def _health(self, request: web.Request) -> web.Response:
         del request
-        return web.json_response({"ok": True, "uptime": round(time.monotonic(), 1)})
+        # `ok` es la salud de este proceso: el supervisor reinicia Telegram si
+        # falla. El modelo va aparte para no reiniciarlo por culpa de Ollama.
+        body: dict[str, Any] = {"ok": True, "uptime": round(time.monotonic(), 1)}
+        if self._hello_config.get("provider") == "ollama":
+            body["model"] = await asyncio.to_thread(read_health)
+        return web.json_response(body)
 
     # --- helper de arranque --------------------------------------------------
 

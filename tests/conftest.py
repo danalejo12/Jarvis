@@ -6,6 +6,12 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _isolated_model_health(tmp_path, monkeypatch):
+    """Ningún test debe depender del estado real de Ollama en este equipo."""
+    monkeypatch.setattr("app.core.local_model_health.HEALTH_PATH", tmp_path / "ollama-health.json")
+
+
+@pytest.fixture(autouse=True)
 def _reset_jarvis_logger():
     """El logger 'jarvis' es un singleton global; sin este reset, los
     handlers de un test (con su propio tmp_path) contaminarían el resto."""
